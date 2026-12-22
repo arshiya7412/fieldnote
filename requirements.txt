@@ -1,0 +1,10 @@
+streamlit>=1.45,<2
+langchain-core>=0.3,<2
+numpy
+pandas
+matplotlib
+requests
+python-dotenv
+pymupdf
+reportlab
+pinecone>=6,<9

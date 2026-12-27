@@ -11,8 +11,8 @@
 .cover h1 {font:normal clamp(62px,7.3vw,92px)/.96 Georgia,serif;letter-spacing:-.055em;padding:0;margin:19px 0 22px;color:#172f28}
 .cover em {font-family:Georgia,serif;color:#20604a}
 .cover p {font:17px/1.55 Arial;color:#53615b;margin:0}
-.st-key-query {background:white;border:1px solid #bfcbbf;border-radius:15px;padding:10px;box-shadow:0 5px 14px #1838230a;flex-wrap:nowrap!important}
-.st-key-query:focus-within {border-color:#236348}
+.st-key-composer {background:white;border:1px solid #bfcbbf;border-radius:15px;padding:10px;box-shadow:0 5px 14px #1838230a;flex-wrap:nowrap!important}
+.st-key-composer:focus-within {border-color:#236348}
 .st-key-query [data-baseweb="input"],.st-key-query [data-baseweb="base-input"] {background:white;border:none;box-shadow:none}
 .st-key-query input {font-size:18px}
 .st-key-query button {background:#155644;color:white;border:0;border-radius:9px;height:51px;padding:0 23px;white-space:nowrap}
@@ -37,7 +37,8 @@
 .cover img {position:absolute;width:42%;right:0;top:38px}
 .cover p {font-size:16px}
 .wide {display:none}
-.st-key-query {padding:6px;gap:0!important}
+.st-key-composer {padding:6px}
+.st-key-query {gap:0!important}
 .st-key-query button {padding:0 10px;height:43px}
 .st-key-query button p,.st-key-nav button p {font-size:13px}
 .st-key-query input {font-size:16px}
@@ -63,3 +64,26 @@
 .brand img {width:25px}
 .st-key-nav button {padding:3px}
 }
+.st-key-bar,.st-key-query {flex-wrap:nowrap!important}
+.st-key-clip [data-testid="stFileUploaderDropzone"] {padding:0!important;background:transparent;min-height:0;justify-content:center}
+.st-key-clip [data-testid="stFileUploaderDropzoneInstructions"],
+.st-key-clip [data-testid="stFileUploaderFile"],
+.st-key-clip [data-testid="stFileUploaderFileName"],
+.st-key-clip [data-testid="stFileUploader"] section ~ div {display:none}
+.st-key-clip button {width:42px;height:42px;padding:0;border:0;background:#edf2ea;color:#155644;border-radius:50%;font-size:0}
+.st-key-clip button > * {display:none}
+.st-key-clip button:before {content:"";width:22px;height:22px;background:currentColor;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M21 11 12 20A6 6 0 0 1 3.5 11.5L13 2A4 4 0 0 1 18.7 7.7L9.2 17.2A2 2 0 0 1 6.4 14.4L15 5.8'/%3E%3C/svg%3E") center/contain no-repeat}
+.st-key-clip button:hover {background:#dbe9dd}
+.st-key-attachment {border-top:1px solid #e0e6df;margin-top:9px;padding-top:6px}
+.filename {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-left:8px;font-weight:600}
+.st-key-composer [data-testid="stCaptionContainer"] {padding:0 8px}
+@media(max-width:520px){
+.st-key-query button {padding:0 8px}
+.st-key-bar {gap:0!important}
+.st-key-query {gap:0!important}
+.st-key-query input {padding-left:3px}
+}
+.st-key-clip [data-testid="stFileChip"] {display:none!important}
+.st-key-clip [data-testid="stFileChips"] {padding:0;gap:0}
+.st-key-clip [data-testid="stFileUploaderDropzone"] {border:0;border-radius:50%}
+.st-key-clip button {min-height:42px}

@@ -13,9 +13,10 @@ ss = st.session_state
 
 
 @st.dialog("PDF reader", width="large")
-def reader():
+def reader(file=None):
     st.caption("Inspect text and figures separately from the literature search.")
-    file = st.file_uploader("Choose a research paper",type="pdf")
+    if file is None:
+        file = st.file_uploader("Choose a research paper",type="pdf",key="reader_file")
     if file:
         try:
             text, images = extract(file.getvalue())
@@ -30,6 +31,8 @@ def reader():
 
 
 def set_topic(value):
+    if not value:
+        clear_attachment()
     ss.topic = value
     ss.pop("study",None)
 
@@ -58,11 +61,27 @@ if not s:
 else:
     st.html(f'<div class="study"><div class="label">RESEARCH STUDY</div><h2>{escape(s["topic"])}</h2></div>')
 
-with st.form("search",border=False):
-    with st.container(horizontal=True,vertical_alignment="center",key="query"):
-        topic = st.text_input("Research topic",key="topic",placeholder="Enter a research topic…",
-                              label_visibility="collapsed",icon=":material/search:",max_chars=150)
-        run = st.form_submit_button("Run discovery",type="primary",icon=":material/arrow_forward:",icon_position="right")
+def clear_attachment():
+    ss.upload_id = ss.get("upload_id", 0) + 1
+
+
+with st.container(key="composer",gap=None):
+    with st.container(horizontal=True,vertical_alignment="center",key="bar",gap="small"):
+        with st.container(key="clip",width=44):
+            attached = st.file_uploader("Attach PDF",type="pdf",label_visibility="collapsed",
+                                        key=f"paper_{ss.get('upload_id',0)}",width=44)
+        with st.form("search",border=False):
+            with st.container(horizontal=True,vertical_alignment="center",key="query"):
+                topic = st.text_input("Research topic",key="topic",placeholder="Enter a research topic...",
+                                      label_visibility="collapsed",max_chars=150)
+                run = st.form_submit_button("Run discovery",type="primary",icon=":material/arrow_forward:",icon_position="right")
+    if attached:
+        with st.container(horizontal=True,vertical_alignment="center",key="attachment"):
+            st.html(f'<div class="filename">{escape(attached.name)}</div>')
+            if st.button("Read PDF",icon=":material/description:",type="tertiary"):
+                reader(attached)
+            st.button("Remove",icon=":material/close:",type="tertiary",on_click=clear_attachment)
+        st.caption("Attached for reading only. Discovery searches arXiv and PubMed.")
 if run:
     if topic.strip():
         state = dict(topic=topic.strip(),logs=[],scores=ss.setdefault("scores",{}))
@@ -76,7 +95,7 @@ if run:
                 state["logs"].append(str(error))
         st.rerun()
     else:
-        st.warning("Enter a topic or choose an example below.")
+        st.warning("Enter a topic to run discovery, or select Read PDF to open your attachment." if attached else "Enter a research topic.")
 
 if not s:
     with st.container(horizontal=True,vertical_alignment="center",key="ideas"):

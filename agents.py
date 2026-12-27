@@ -1,124 +1,245 @@
-import base64
-from collections import Counter
 import os
-import subprocess
-import uuid
+import re
+from collections import Counter
 import requests
-from dotenv import load_dotenv
 from langchain_core.runnables import RunnableLambda
+from model import ask, clean_answer, LOCAL, HOST
 from literature import review, tokens
+from experiments import execute, choose_test
+from inputs import passages, read_file
 
-load_dotenv()
+STOP = set("""the for with and from this that are was were which can using more than model their have
+these they results research about study paper how what why explain tell please does into show some
+has between also based our data such its not each findings fieldnote abstract reports report majority
+https http pubmed nlm nih ncbi gov www doi org arxiv references fieldnote journal article likely peer reviewed unverified answer source review page title uploaded abstract report exploratory machinelearning summarize topic gap new over other been where when both used two you across""".split())
 
 
-def ask(prompt, image=None):
-    content = [{"type":"text","text":prompt}]
-    if image:
-        content.append({"type":"image_url","image_url":{"url":"data:image/png;base64,"+
-                                                         base64.b64encode(image).decode()}})
-    r = requests.post(os.environ["LLM_URL"],timeout=30,
-                      headers={"Authorization":"Bearer "+os.getenv("LLM_API_KEY","")},
-                      json={"model":os.environ["LLM_MODEL"],"messages":[{"role":"user","content":content}]})
-    r.raise_for_status()
-    return r.json()["choices"][0]["message"]["content"].strip()
+def keywords(text):
+    return list(dict.fromkeys(t for t in tokens(text) if t not in STOP and t.isalpha()))
+
+
+def choose_model():
+    if os.getenv("LLM_MODEL"):
+        return os.environ["LLM_MODEL"]
+    try:
+        tags = requests.get(HOST+"/api/tags",timeout=4).json()["models"]
+        names = [m["name"] for m in tags]
+        return next((m for m in [LOCAL,"gemma3:270m"] if m in names),None)
+    except (requests.RequestException,KeyError):
+        return None
+
+
+def collect(s):
+    q=s["question"].strip()
+    s["papers"]=[]
+    s["model"]=choose_model()
+    s["logs"].append("Language model: "+str(s["model"] or "offline excerpts"))
+    is_long=len(q)>300 or "\n" in q
+    if s.get("data") is not None:
+        pages,s["frame"]=read_file(s["name"],s.pop("data"))
+        s["pages"]=pages
+        s["papers"]=passages(pages,q,s["logs"])
+        for p in s["papers"]:
+            p["title"]=s["name"]+" · "+p["title"]
+        s["topic"]=q[:115] or s["name"]
+    elif is_long:
+        s["pages"]=[("Pasted text",q)]
+        s["papers"]=passages(s["pages"],"",s["logs"])
+        s["topic"]="Pasted text · "+" ".join(keywords(q)[:5])
+        s["question"]=q[:350]+" … "+q[-250:]
+    else:
+        s["topic"]=q[:115]
+    # Private materials stay local by default. API queries use only short typed topics.
+    if s["papers"] and q.lower().startswith("search:"):
+        s["query"]=q[7:].strip()[:160]
+        if s["query"]:
+            s["papers"]=s["papers"][:3]
+            review(s)
+    if not s["papers"] and not re.fullmatch(r"(hi|hello|hey|thanks|help)[!?. ]*",q,re.I):
+        s["query"]=" ".join(keywords(q)[:5]) if len(q.split())>4 or "?" in q else q
+        if s["query"]:
+            review(s)
+    if not s["papers"] and not s.get("query"):
+        s["chat"]=True
+    return s
+
+
+def excerpts(s):
+    items=[]
+    for i,p in enumerate(s["papers"],1):
+        t=p["abstract"]
+        items.append(f"[{i}] {p['title'][:120]} — "+(t if len(t)<=680 else t[:330]+" … "+t[-340:]))
+    return "\n".join(items)[:5200]
+
+
+def infer(s,prompt,fields=None):
+    if not s["model"]:
+        return ""
+    try:
+        out=ask(prompt,fields=fields,model=s["model"])
+        if isinstance(out,dict):
+            return {k:clean_answer(v,len(s["papers"])) for k,v in out.items()}
+        return clean_answer(out,len(s["papers"]))
+    except (requests.RequestException,ValueError,KeyError,IndexError) as e:
+        s["logs"].append(f"Model call failed ({type(e).__name__}).")
+        return ""
 
 
 def hypothesize(s):
-    docs = [tokens(p["abstract"]) for p in s["papers"]]
-    stop = set(tokens("the and with from that are was were this for have has into results using these our can which their study more than also not use used between based such been"))
-    counts = Counter(w for doc in docs for w in sorted(set(doc)-stop-set(tokens(s["topic"]))))
-    if not counts:
-        raise ValueError("No usable terms")
-    options = [w for w,n in counts.most_common() if n<len(docs)][:20] or list(counts)[:10]
-    term = options[0]
-    evidence = "\n".join(f"[{i}] {p['title']} — {p['abstract'][:500]}"
-                         for i,p in enumerate(s["papers"],1))
-    if os.getenv("LLM_MODEL"):
-        try:
-            choice = ask(f"From these abstracts on {s['topic']}, select one scientifically meaningful "
-                         f"term for a majority prevalence hypothesis. Return only one of {options}.\n{evidence}").lower()
-            if choice not in options:
-                raise ValueError()
-            term = choice
-            s["logs"].append("LLM selected the hypothesis term")
-        except Exception:
-            s["logs"].append("Model selection failed. Using document frequencies.")
-    refs = " ".join(f"[{i}]" for i,d in enumerate(docs,1) if term in d)
-    s.update(term=term, docs=docs, hypothesis=f"More than half of the retrieved abstracts on "
-             f"{s['topic']} mention the term '{term}'. Term drawn from {refs}.")
-    s["logs"].append("Generated an exploratory text hypothesis")
+    if s.get("chat"):
+        s["answer"]=infer(s,s["question"]) or "Enter a research topic or attach a paper or table."
+        return s
+    choose_test(s)
+    evidence=excerpts(s)
+    question=s["question"] or "Explain this file, its evidence and its main limitations."
+    context=f"Source excerpts:\n{evidence}\n\nUser request: {question}"
+    if not evidence and not s.get("body"):
+        s["answer"]=infer(s,question) or "No source text was available."
+        s["review"]="No abstracts retrieved. The model answer is unverified."
+        s["gap"]="External sources were unavailable. A literature gap cannot be established."
+        s.update(focus="",alternative="")
+        return s
+    parts=[(i,sentence.strip()) for i,p in enumerate(s["papers"],1)
+           for sentence in re.split(r'(?<=[.!?])\s+',p["abstract"]) if len(sentence)>45]
+    limits=[(i,t) for i,t in parts if re.search(r"\b(lack|limitations?|unknown|unclear|future|unresolved|further|limited|remains|however|insufficient)\b",t,re.I)]
+    s["review"]="\n\n".join(f"[{i}] "+next((t for j,t in reversed(parts) if i==j),p["abstract"][:280])[:380]
+                            for i,p in enumerate(s["papers"],1))
+    # Preserve phrases such as "machine learning" as units in offline mode.
+    phrases=Counter()
+    for p in s["papers"]:
+        words=tokens(re.sub(r"https?://\S+","",p["abstract"]))
+        phrases.update(" ".join((a,b)) for a,b in zip(words,words[1:])
+                       if a not in STOP and b not in STOP and min(len(a),len(b))>=4 and a.isalpha() and b.isalpha())
+    concepts=[]
+    for phrase,_ in phrases.most_common():
+        if not any(set(phrase.split()) & set(other.split()) for other in concepts):
+            concepts.append(phrase)
+        if len(concepts)==2:
+            break
+    concepts+=["measurement validity","independent replication"]
+    s.update(focus=concepts[0],alternative=concepts[1])
+    if limits:
+        i,t=limits[0]
+        s["gap"]=f"Potential limitation to investigate [{i}]: "+t[:400]
+    else:
+        s["gap"]=f"Open question for this sample: how does {concepts[0]} relate to {concepts[1]}? The retrieved material alone cannot establish novelty."
+    if s.get("body"):
+        # Match the proposed research question to the actual measurable outcome.
+        s.update(gap=s["experiment_gap"],prediction=s["hypothesis"])
+        s["answer"]=numeric_answer(s.get("frame"),question) or infer(s,context+
+            "\nAnswer the question using these excerpts. Focus on this practical question: "+s["gap"]+
+            " Give a concise evidence summary. Do not invent the test outcome.")
+        if not s["answer"]:
+            s["answer"]=s["review"][:700] or "No source abstracts retrieved. See the experiment below."
+        if s.get("frame") is not None:
+            f=s["frame"]
+            s["review"]=f"[1] {s['name']} contains {len(f)} loaded rows and {len(f.columns)} columns. "+s["method"]
+        else:
+            s["review"]="\n\n".join(f"[{i}] {p['title']} — {p['abstract'][:300]}…" for i,p in enumerate(s["papers"],1))
+        if s.get("papers") and s["model"] and s["model"]!="gemma3:270m" and s.get("frame") is None:
+            synthesis=infer(s,context+"\nSynthesize the findings in 3 to 5 sentences. Cite [1], [2] etc. Explain one methodological limitation. Do not invent links.")
+            if synthesis and re.search(r"\[\d+\]",synthesis):
+                s["review"]=synthesis
+        if not s["papers"]:
+            s["review"]="No external abstracts retrieved. This experiment uses an independent benchmark or simulation."
+        s["logs"].append("Linked the research question to a measurable outcome.")
+        return s
+    if s["model"]=="gemma3:270m":
+        # Small model handles one short instruction at a time.
+        s["answer"]=infer(s,context+"\nAnswer in three sentences using details from the sources.")
+        gap=infer(s,context+"\nWrite one specific unanswered research question about the evidence, ending in a question mark.")
+        if "?" in gap and 25<len(gap)<350:
+            s["gap"]=gap
+        s["prediction"]=infer(s,f"Evidence: {evidence[:1400]}\nQuestion: {s['gap']}\nPropose a single falsifiable prediction in one sentence.")
+    else:
+        draft=infer(s,context+"""
+Write a direct answer, then synthesize agreements or disagreements in 'review' citing [1], [2] as applicable.
+In 'gap' identify one specific unanswered question with a numbered reference and explain why it is open in this sample.
+In 'prediction' propose a measurable, directional prediction addressing that gap. In 'test' describe the data and controls needed.
+For 'focus' and 'alternative' select two distinct short noun phrases from the evidence to compare for coverage. Never claim the prediction was tested.""",
+                    ["answer","review","gap","prediction","test","focus","alternative"])
+        if draft:
+            if draft["focus"].casefold()==draft["alternative"].casefold() or any(
+                    len(draft[k])>90 for k in ("focus","alternative")):
+                draft.pop("focus")
+                draft.pop("alternative")
+            s.update(draft)
+        elif s["model"]:
+            s["answer"]=infer(s,context+"\nGive a concise answer to the user using these sources.")
+    direct=numeric_answer(s.get("frame"),question)
+    if direct:
+        s["answer"]=direct
+    if not s.get("answer"):
+        s["answer"]="Model unavailable. Relevant source excerpts follow.\n\n"+s["review"][:800]
+    if s.get("model") and not s.get("prediction") and s.get("gap"):
+        s["prediction"]=infer(s, "What is a plausible measurable prediction for the following research question? "+s["gap"]+" Write one concise sentence.")
+    s["logs"].append("Reviewed source passages and identified a candidate gap.")
     return s
 
 
-def generate(s, arm):
-    calc = {"pandas":"pd.Series(docs).map(lambda words: term in words).astype(int).tolist()",
-            "numpy":"np.array([term in d for d in docs], dtype=int).tolist()",
-            "python":"[int(term in d) for d in docs]",
-            "loop":"[]\nfor d in docs:\n    hits.append(int(term in d))"}[arm]
-    imports = {"numpy":"import numpy as np","pandas":"import pandas as pd"}
-    return f"""import matplotlib.pyplot as plt
-import io, base64
-{imports.get(arm,'')}
-term = {s['term']!r}
-docs = {s['docs']!r}
-hits = {calc}
-print(sum(hits))
-fig, ax = plt.subplots(figsize=(6, 2.8), layout='constrained')
-ax.bar(['Mentioned', 'Absent'], [sum(hits), len(hits)-sum(hits)], color=['#008478','#99aec6'])
-ax.set(ylim=(0,len(hits)), yticks=range(len(hits)+1), ylabel='Abstracts', title=term)
-out = io.BytesIO()
-fig.savefig(out, format='png')
-print(base64.b64encode(out.getvalue()).decode())
-"""
+def is_followup(s, question, file_id):
+    if not s or not s.get("answer") or s.get("file_id")!=file_id or not question:
+        return False
+    if question==s["question"] or len(question)>300:
+        return False
+    if s.get("kind")=="Solar geometry simulation" and re.search(r"(tilt|latitude).*\d",question,re.I):
+        return False
+    if s.get("kind")=="Classification benchmark" and re.search(r"(noise|sigma).*\d",question,re.I):
+        return False
+    if file_id:
+        return not question.lower().startswith("search:") and not re.search(r"\b(predict|fit|retest|rerun|regress)\b",question,re.I)
+    return bool(re.search(r"\b(it|its|this|that|they|these|those|your|above|previous|explain|why|how|what|summarize|again|results?|experiment|sources?|papers?|evidence|hypothesis|gap|limitations?|measured|more|simplify|translate|thanglish|tanglish)\b",question,re.I) or question.endswith("?"))
 
 
-def sandbox(code):
-    name = "discovery-"+uuid.uuid4().hex
-    cmd = ["docker","run","--rm","--pull=never","--name",name,"-i","--network=none",
-           "--memory=512m","--memory-swap=512m","--cpus=1","--pids-limit=64",
-           "--read-only","--tmpfs=/tmp:rw,noexec,nosuid,size=64m","--cap-drop=ALL",
-           "--security-opt=no-new-privileges","--user=65534:65534","discovery-lab"]
-    try:
-        r = subprocess.run(cmd,input=code.encode(),capture_output=True,timeout=40)
-    except subprocess.TimeoutExpired:
-        subprocess.run(["docker","rm","-f",name],capture_output=True,timeout=10)
-        raise RuntimeError("Container exceeded 40 seconds")
-    if r.returncode:
-        error = r.stderr.decode(errors="replace")[-1500:]
-        if r.returncode==125:
-            raise OSError(error)
-        raise RuntimeError(error or f"Exit {r.returncode}")
-    count, graph = r.stdout.strip().splitlines()
-    return int(count),base64.b64decode(graph,validate=True)
+def numeric_answer(frame, question):
+    if frame is None:
+        return ""
+    q=question.lower()
+    if re.search(r"how many rows|row count|number of rows",q):
+        return f"The loaded table contains {len(frame):,} rows and {len(frame.columns)} columns."
+    cols=[c for c in frame.select_dtypes(include="number") if str(c).lower() in q]
+    if "correlat" in q and len(cols)==2:
+        pair=frame[cols].dropna()
+        r=pair.corr().iloc[0,1]
+        return f"Pearson correlation between {cols[0]} and {cols[1]} is {r:.4g} across {len(pair)} complete pairs."
+    for word,op in [("average","mean"),("mean","mean"),("median","median"),("highest","max"),
+                    ("lowest","min"),("maximum","max"),("minimum","min"),("sum","sum")]:
+        if re.search(r"\b"+word+r"\b",q) and cols:
+            return "\n".join(f"{c} · {op} = {frame[c].agg(op):.6g} ({frame[c].count()} observations)" for c in cols)
+    return ""
 
 
-def execute(s):
-    scores = s["scores"]
-    arms = ["pandas","numpy","python","loop"]
-    for attempt in range(4):
-        # Optimistic initial values encourage trying unused strategies.
-        arm = max(arms,key=lambda a:scores.get(a,[2,0])[0])
-        arms.remove(arm)
-        s["code"] = generate(s,arm)
-        try:
-            hits,graph = sandbox(s["code"])
-            reward = 1
-        except OSError as err:
-            s["logs"].append(str(err))
-            break
-        except (RuntimeError,ValueError) as err:
-            s["logs"].append(str(err))
-            reward = -1
-        mean,n = scores.get(arm,[0,0])
-        scores[arm] = [mean+(reward-mean)/(n+1),n+1]
-        s["logs"].append(f"Attempt {attempt+1} • {arm} • reward {reward:+} • mean {scores[arm][0]:.2f}")
-        if reward>0:
-            total = len(s["docs"])
-            s.update(graph=graph,result=f"{hits} of {total} abstracts ({hits/total:.0%}) mention '{s['term']}'.",
-                     conclusion=("Majority observed." if hits*2>total else "No majority observed.")+
-                     " The same small sample informed term selection and testing. This describes language only.")
-            break
-    return s
+def respond(s,question):
+    direct=numeric_answer(s.get("frame"),question)
+    if direct:
+        return direct
+    if s.get("result") and len(question.split())<=10 and re.search(r"\b(measured|scores?|metrics?|accuracy|results?|numbers?|values?)\b",question,re.I) and not re.search(r"\b(why|improve|explain|limitations?)\b",question,re.I):
+        return s["result"]+"\n"+s["method"]+"\n"+s["conclusion"]
+    if re.search(r"\b(citations?|references?|sources?)\b",question,re.I) and len(question.split())<8:
+        return "\n".join(f"[{i}] {p['title']} {p['link']}" for i,p in enumerate(s["papers"],1)) or "No external papers were retrieved."
+
+    # Search the full uploaded material again for questions about a different part.
+    context=excerpts(s)[:2800]
+    if s.get("pages"):
+        retrieved=passages(s["pages"],question,s["logs"])
+        refs=[]
+        for part in retrieved:
+            index=next((i for i,p in enumerate(s["papers"],1) if p["abstract"]==part["abstract"]),None)
+            if index is None:
+                part["title"]=s.get("name","Text")+" · "+part["title"]
+                s["papers"].append(part)
+                index=len(s["papers"])
+            refs.append(f"[{index}] {part['title']} {part['abstract']}")
+        context="\n".join(refs)
+    previous=s.get("answer","")[:650]+"\n"+"\n".join(f"Q: {q}\nA: {a[:650]}" for q,a in s.get("history",[])[-3:])
+    prompt=(f"Study: {s['topic']}\n{context}\nGap: {s.get('gap','')}\n"
+            f"Proposed prediction: {s.get('prediction','')}\nActual test: {s.get('method','None')}\n"
+            f"Observed result: {s.get('result','None')}\nLimits: {s.get('limit','')}\n"
+            f"Prior conversation: {previous}\nUser: {question}\nAnswer this follow-up directly. Cite sources where relevant.")
+    reply=infer(s,prompt)
+    if not reply:
+        return "No model response. Check Ollama or the configured API and try again."
+    return reply
 
 
-pipeline = RunnableLambda(review) | RunnableLambda(hypothesize) | RunnableLambda(execute)
+pipeline=RunnableLambda(collect) | RunnableLambda(hypothesize) | RunnableLambda(execute)

@@ -1,4 +1,5 @@
 import hashlib
+from model import vectors as encode
 import os
 import re
 import time
@@ -64,13 +65,16 @@ def embed(text):
 
 
 def rank(topic, papers, logs):
-    vectors = [embed((p["title"]+" ")*3+p["abstract"]) for p in papers]
-    q = embed(topic)
+    arr = encode([topic]+[p["title"]+". "+p["abstract"][:650] for p in papers],logs)
+    q,vectors = arr[0],arr[1:]
+    if len(q)<1536:
+        q = np.pad(q,(0,1536-len(q)))
+        vectors = np.pad(vectors,((0,0),(0,1536-vectors.shape[1])))
     if os.getenv("PINECONE_API_KEY"):
         try:
             from pinecone import Pinecone
             index = Pinecone().Index(os.getenv("PINECONE_INDEX","discovery"))
-            ns = hashlib.sha256(str(papers).encode()).hexdigest()[:24]
+            ns = hashlib.sha256((str(papers)+str(vectors[0][:8])).encode()).hexdigest()[:24]
             index.upsert(vectors=[(str(i),v.tolist(),{"url":papers[i]["link"]})
                                   for i,v in enumerate(vectors)], namespace=ns)
             for _ in range(5):
@@ -81,14 +85,14 @@ def rank(topic, papers, logs):
                     return [papers[int(h.id)] for h in hits]
         except Exception as err:
             logs.append("Pinecone unavailable: "+type(err).__name__)
-    logs.append("Local cosine retrieval • hashed word vectors")
+    logs.append("Local cosine retrieval")
     return [papers[i] for i in np.argsort(-(np.array(vectors) @ q))[:5]]
 
 
 def review(state):
     papers = []
     with ThreadPoolExecutor(2) as pool:
-        jobs = {f.__name__:pool.submit(lambda fn:list(fn(state["topic"])), f)
+        jobs = {f.__name__:pool.submit(lambda fn:list(fn(state["query"])), f)
                 for f in (arxiv,pubmed)}
         for name,job in jobs.items():
             try:
@@ -99,6 +103,7 @@ def review(state):
                 state["logs"].append(f"{name}: {err}")
     papers = list({p["title"].lower():p for p in papers if p["abstract"]}.values())
     if not papers:
-        raise ValueError("No abstracts available. Check source logs or try another topic.")
-    state["papers"] = rank(state["topic"], papers, state["logs"])
+        state["logs"].append("No external abstracts retrieved.")
+        return state
+    state["papers"].extend(rank(state["query"], papers, state["logs"]))
     return state

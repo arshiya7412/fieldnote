@@ -3,13 +3,16 @@ from pathlib import Path
 from base64 import b64encode
 from html import escape
 import streamlit as st
-from agents import pipeline, ask
+from agents import pipeline, ask, respond, is_followup
+from inputs import TYPES, read_file
 from report import extract, report
 
 st.set_page_config(page_title="Fieldnote · Scientific Discovery Agent",layout="wide")
 root = Path(__file__).parent
 st.html(root / "style.css")
 ss = st.session_state
+if ss.pop("reset_prompt",False):
+    ss.topic=""
 
 
 @st.dialog("PDF reader", width="large")
@@ -19,6 +22,13 @@ def reader(file=None):
         file = st.file_uploader("Choose a research paper",type="pdf",key="reader_file")
     if file:
         try:
+            if not file.name.lower().endswith(".pdf"):
+                pages,frame=read_file(file.name,file.getvalue())
+                if frame is not None:
+                    st.dataframe(frame.head(100))
+                else:
+                    st.text(pages[0][1][:5000])
+                return
             text, images = extract(file.getvalue())
             st.text_area("Extracted text",text,height=250,key=file.file_id)
             st.caption(f"{len(images)} embedded images extracted (up to six)")
@@ -45,8 +55,8 @@ with st.container(horizontal=True,vertical_alignment="center",key="nav"):
         reader()
     with st.popover("About",type="tertiary"):
         st.write("**Autonomous Multimodal Scientific Discovery Agent**")
-        st.write("Fieldnote compares up to five relevant abstracts from arXiv and PubMed. It chooses a term and tests whether most abstracts mention it.")
-        st.caption("This small sample is exploratory. Word frequency alone cannot establish a scientific finding.")
+        st.write("Ask about a topic or attach a document or data table. Use the same box for follow-up questions. Choose New study to change topics.")
+        st.caption("Model explanations are drafts. The report separates proposed research from the experiment actually run.")
 
 s = ss.get("study")
 if not s:
@@ -62,40 +72,61 @@ else:
     st.html(f'<div class="study"><div class="label">RESEARCH STUDY</div><h2>{escape(s["topic"])}</h2></div>')
 
 def clear_attachment():
+    ss.pop("study",None)
     ss.upload_id = ss.get("upload_id", 0) + 1
 
 
 with st.container(key="composer",gap=None):
     with st.container(horizontal=True,vertical_alignment="center",key="bar",gap="small"):
         with st.container(key="clip",width=44):
-            attached = st.file_uploader("Attach PDF",type="pdf",label_visibility="collapsed",
+            attached = st.file_uploader("Attach research file",type=TYPES,max_upload_size=20,label_visibility="collapsed",
                                         key=f"paper_{ss.get('upload_id',0)}",width=44)
         with st.form("search",border=False):
             with st.container(horizontal=True,vertical_alignment="center",key="query"):
-                topic = st.text_input("Research topic",key="topic",placeholder="Enter a research topic...",
-                                      label_visibility="collapsed",max_chars=150)
+                topic = st.text_input("Research topic",key="topic",placeholder="Ask a follow-up..." if s else "Enter a topic, question or text...",
+                                      label_visibility="collapsed",max_chars=12000)
                 run = st.form_submit_button("Run discovery",type="primary",icon=":material/arrow_forward:",icon_position="right")
     if attached:
         with st.container(horizontal=True,vertical_alignment="center",key="attachment"):
             st.html(f'<div class="filename">{escape(attached.name)}</div>')
-            if st.button("Read PDF",icon=":material/description:",type="tertiary"):
+            if st.button("Read PDF" if attached.name.lower().endswith(".pdf") else "Preview",icon=":material/description:",type="tertiary"):
                 reader(attached)
             st.button("Remove",icon=":material/close:",type="tertiary",on_click=clear_attachment)
-        st.caption("Attached for reading only. Discovery searches arXiv and PubMed.")
+        st.caption("Included in analysis · "+("Configured model API receives excerpts" if os.getenv("LLM_MODEL") else "Local file analysis"))
 if run:
-    if topic.strip():
-        state = dict(topic=topic.strip(),logs=[],scores=ss.setdefault("scores",{}))
-        ss.study = state
-        with st.spinner("Reviewing papers and testing the hypothesis in Docker…"):
-            try:
-                pipeline.invoke(state)
-                if "result" in state:
-                    state["report"] = report(state)
-            except Exception as error:
-                state["logs"].append(str(error))
+    question=topic.strip()
+    fid=attached.file_id if attached else None
+    if not question and not attached:
+        st.warning("Enter a question or attach a research file.")
+    elif is_followup(s,question,fid):
+        with st.spinner("Checking the study and your previous questions…"):
+            reply=respond(s,question)
+            ss.reset_prompt=True
+            s.setdefault("history",[]).append((question,reply))
+            if s.get("report"):
+                s["report"]=report(s)
         st.rerun()
     else:
-        st.warning("Enter a topic to run discovery, or select Read PDF to open your attachment." if attached else "Enter a research topic.")
+        if s and not attached and any(c.isdigit() for c in question):
+            if s.get("kind")=="Solar geometry simulation" and any(w in question.lower() for w in ("latitude","tilt")):
+                question="Solar panel tilt experiment. "+question
+            if s.get("kind")=="Classification benchmark" and any(w in question.lower() for w in ("noise","sigma")):
+                question="Handwritten digit recognition. "+question
+        state=dict(question=question,topic=question[:115] or "File analysis",logs=[],
+                   scores=ss.setdefault("scores",{}),file_id=fid,papers=[])
+        if attached:
+            state.update(name=attached.name,data=attached.getvalue())
+        ss.reset_prompt=True
+        ss.study=state
+        with st.spinner("Reading the evidence and running the analysis…"):
+            try:
+                pipeline.invoke(state)
+                if not state.get("chat"):
+                    state["report"]=report(state)
+            except Exception as error:
+                state["error"]=str(error)
+                state["logs"].append(str(error))
+        st.rerun()
 
 if not s:
     with st.container(horizontal=True,vertical_alignment="center",key="ideas"):
@@ -103,31 +134,49 @@ if not s:
         for idea in ["Machine learning","Sleep and memory","Solar energy"]:
             st.button(idea,on_click=set_topic,args=(idea,))
     with st.container(horizontal=True,vertical_alignment="center",key="sample"):
-        st.html('<div class="sample"><div class="label">SAMPLE REPORT</div><strong>Machine learning</strong><small>5 abstracts · 2 pages</small></div>')
+        st.html('<div class="sample"><div class="label">SAMPLE REPORT</div><strong>Machine learning</strong><small>Classification benchmark</small></div>')
         st.download_button("Download PDF",(root/"sample.pdf").read_bytes(),"sample.pdf","application/pdf",icon=":material/download:")
 else:
     with st.container(horizontal=True,vertical_alignment="center"):
         st.button("New study",on_click=set_topic,args=("",),icon=":material/add:")
         if "report" in s:
             st.download_button("Download report",s["report"][1],"research.pdf","application/pdf",icon=":material/download:")
-    if "result" not in s:
-        st.warning("No result available. See the run log for details.")
+    if s.get("error"):
+        st.warning(s["error"])
     overview, papers, experiment, details = st.tabs(["Findings","Literature review","Python & logs","Report"])
     with overview:
-        if "hypothesis" in s:
-            st.html('<div class="label">GENERATED HYPOTHESIS</div>')
-            st.text(s["hypothesis"])
+        for question,reply in reversed(s.get("history",[])):
+            st.text(question)
+            st.text(reply)
+            st.divider()
+        if s.get("answer"):
+            st.text(s["answer"])
+            st.caption(f"Model: {s['model'] or 'offline'} · Check interpretations against sources.")
+        if s.get("kind")=="Evidence comparison":
+            st.caption("The Docker experiment measures text coverage. The proposed scientific study still needs independent data.")
+        for label,key in [("Candidate research gap","research_gap"),("Proposed hypothesis","prediction"),
+                          ("How to test it","test"),("Experiment question","gap"),("Tested prediction","hypothesis"),
+                          ("Method","method")]:
+            if s.get(key) and not (key=="gap" and s.get("research_gap")==s[key]) and not (key=="hypothesis" and s.get("prediction")==s[key]):
+                st.html(f'<div class="label">{label.upper()}</div>')
+                st.text(s[key])
         if "result" in s:
             st.html(f'<div class="finding">{escape(s["result"])}</div>')
             st.image(s["graph"])
             st.caption(s["conclusion"])
+        elif not s.get("chat"):
+            st.warning(s.get("limit","No completed experiment. See Python & logs."))
     with papers:
+        if s.get("review"):
+            st.text(s["review"])
         for i,p in enumerate(s.get("papers",[]),1):
             with st.expander(f"[{i}] "+p["title"]):
                 st.caption(p["source"])
-                st.text(p["authors"] or "Authors unavailable")
+                if p["authors"]:
+                    st.text(p["authors"])
                 st.text(p["abstract"])
-                st.link_button("Open source",p["link"])
+                if p["link"]:
+                    st.link_button("Open source",p["link"])
     with experiment:
         st.subheader("Agent activity and debugging logs")
         st.code("\n".join(s["logs"]),language=None)
@@ -140,4 +189,4 @@ else:
                 st.markdown("#### "+heading)
                 st.text(body)
         else:
-            st.caption("A completed experiment is needed to generate a report.")
+            st.caption("No report available for this response.")

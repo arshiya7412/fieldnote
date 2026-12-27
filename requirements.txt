@@ -9,3 +9,4 @@ pymupdf
 reportlab
 pinecone>=6,<9
 
+openpyxl>=3.1

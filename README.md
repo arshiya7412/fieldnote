@@ -9,7 +9,7 @@ Missing data, ambiguous units and unsupported claims are flagged. A proposed stu
 |---|---|
 | GitHub | [arshiya7412/fieldnote](https://github.com/arshiya7412/fieldnote) |
 | Interactive app | Public deployment pending; local URL http://127.0.0.1:8502 |
-| Netlify project page | Deployment pending; add the actual assigned URL after publishing |
+| cloudflare | https://rolls-vitamins-king-lobby.trycloudflare.com/ |
 | Automatic report | [Automatic-PDF-Validation-Report.pdf](Automatic-PDF-Validation-Report.pdf) |
 | Extracted observations | [Automatic-PDF-Extracted-Data.csv](Automatic-PDF-Extracted-Data.csv) |
 | Audit evidence | [Automatic-PDF-Validation-Audit.json](Automatic-PDF-Validation-Audit.json) |

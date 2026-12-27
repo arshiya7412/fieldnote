@@ -2,6 +2,10 @@
 
 The Streamlit interface supports topics, documents and tables. LangChain runs literature review, hypothesis planning, evidence checking and restricted Docker experiments. Topic-specific digit and solar demonstrations have been removed from the active backend.
 
+## Configure Groq
+
+Set LLM_PROVIDER=groq, GROQ_API_KEY and GROQ_MODEL in .env beside app.py. The default Groq model is llama-3.3-70b-versatile. Settings are read on every request. A configured Groq provider takes priority over older Gemini settings. It sends the question and selected excerpts to Groq. Missing keys, invalid credentials and rate limits appear in the run logs. Live testing requires your own working key. The integration uses Groq's OpenAI-compatible chat completions endpoint. The default model is for text. Image inputs require a compatible vision model.
+
 ## Configure Gemini
 
 Open .env beside app.py and set GEMINI_API_KEY and GEMINI_MODEL. The default model is gemini-3.1-flash-lite. Changes are read on each request. Gemini receives the user's question and selected document excerpts. A configured key takes priority. If Google rejects it, the application reports the failure without silently switching providers. Without a key, local Ollama remains available and is labelled in the logs.

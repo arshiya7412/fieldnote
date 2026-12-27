@@ -3,7 +3,7 @@ from pathlib import Path
 from base64 import b64encode
 from html import escape
 import streamlit as st
-from model import gemini_key
+from model import cloud_configured
 from agents import pipeline, ask, respond, is_followup
 from inputs import TYPES, read_file
 from report import extract, report
@@ -93,7 +93,7 @@ with st.container(key="composer",gap=None):
             if st.button("Read PDF" if attached.name.lower().endswith(".pdf") else "Preview",icon=":material/description:",type="tertiary"):
                 reader(attached)
             st.button("Remove",icon=":material/close:",type="tertiary",on_click=clear_attachment)
-        st.caption("Included in analysis · "+("Configured model API receives excerpts" if gemini_key() or os.getenv("LLM_MODEL") else "Local file analysis"))
+        st.caption("Included in analysis · "+("Configured model API receives excerpts" if cloud_configured() else "Local file analysis"))
 if run:
     question=topic.strip()
     fid=attached.file_id if attached else None

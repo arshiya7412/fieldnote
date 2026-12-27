@@ -17,6 +17,44 @@ SYSTEM = ("You are a scientific research assistant. Answer the user's actual que
           "Distinguish observations, predictions and missing data. Use plain language.")
 
 
+def setting(name, default=""):
+    return dotenv_values(Path(__file__).with_name(".env")).get(name) or os.getenv(name) or default
+
+
+def groq_key():
+    return setting("GROQ_API_KEY")
+
+
+def groq_model():
+    return setting("GROQ_MODEL", "llama-3.3-70b-versatile")
+
+
+def use_groq():
+    return setting("LLM_PROVIDER").lower()=="groq" or bool(groq_key())
+
+
+def cloud_configured():
+    return use_groq() or bool(gemini_key()) or bool(setting("LLM_MODEL"))
+
+
+def groq(content, fields, image):
+    if not groq_key():
+        raise ValueError("Groq key missing. Set GROQ_API_KEY in the project .env file.")
+    message=content
+    if image:
+        message=[{"type":"text","text":content},{"type":"image_url","image_url":{
+            "url":"data:image/png;base64,"+base64.b64encode(image).decode()}}]
+    body={"model":groq_model(),"messages":[{"role":"system","content":SYSTEM},
+          {"role":"user","content":message}],"temperature":0.15,"max_completion_tokens":1600}
+    if fields:
+        body["response_format"]={"type":"json_object"}
+    r=requests.post("https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization":"Bearer "+groq_key()},json=body,timeout=(5,45))
+    if not r.ok:
+        raise ValueError(f"Groq HTTP {r.status_code}. Check API key, model permissions and quota.")
+    return r.json()["choices"][0]["message"]["content"].strip()
+
+
 def gemini_key():
     # Resolve at request time so saving .env works without a restart.
     settings=dotenv_values(Path(__file__).with_name(".env"))
@@ -55,7 +93,9 @@ def ask(prompt, image=None, fields=None, model=None):
     content = prompt
     if fields:
         content += "\nUse a maximum of 50 words per field. Return a JSON object of strings with exactly these keys: " + ", ".join(fields)
-    if gemini_key():
+    if use_groq():
+        answer=groq(content,fields,image)
+    elif gemini_key():
         answer=gemini(content,fields,image)
     else:
         headers = {}

@@ -15,7 +15,7 @@ def state():
 def run():
     fake=Mock(ok=True)
     fake.json.return_value={"candidates":[{"content":{"parts":[{"text":'{"answer":"checked"}'}]}}]}
-    with patch("model.gemini_key",return_value="test-secret"),patch("model.requests.post",return_value=fake) as post:
+    with patch("model.use_groq",return_value=False),patch("model.gemini_key",return_value="test-secret"),patch("model.requests.post",return_value=fake) as post:
         assert ask("test",fields=["answer"])=={"answer":"checked"}
         args=post.call_args
         assert "test-secret" not in args.args[0]
@@ -26,6 +26,18 @@ def run():
         try: ask("test")
         except ValueError as e: assert "429" in str(e) and "test-secret" not in str(e)
         else: raise AssertionError("Quota error swallowed")
+    fake.ok=True
+    fake.json.return_value={"choices":[{"message":{"content":'{"answer":"Groq connected"}'}}]}
+    with patch("model.use_groq",return_value=True),patch("model.groq_key",return_value="test-groq"),patch("model.requests.post",return_value=fake) as post:
+        assert ask("Test",fields=["answer"])["answer"]=="Groq connected"
+        assert post.call_args.args[0]=="https://api.groq.com/openai/v1/chat/completions"
+        assert post.call_args.kwargs["headers"]["Authorization"]=="Bearer test-groq"
+        assert "json" in post.call_args.kwargs["json"]["messages"][-1]["content"].lower()
+        fake.ok=False
+        fake.status_code=401
+        try: ask("Test")
+        except ValueError as e: assert "Groq HTTP 401" in str(e) and "test-groq" not in str(e)
+        else: raise AssertionError("Groq error swallowed")
     s=state()
     s.update(question="Predict outcome from input",frame=pd.DataFrame({"input":range(30),"outcome":[3*x+2 for x in range(30)]}))
     hypothesize(s)

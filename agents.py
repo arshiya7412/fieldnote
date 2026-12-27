@@ -3,7 +3,7 @@ import re
 from collections import Counter
 import requests
 from langchain_core.runnables import RunnableLambda
-from model import gemini_key,gemini_model,ask, clean_answer, LOCAL, HOST
+from model import groq_model,use_groq,gemini_key,gemini_model,ask, clean_answer, LOCAL, HOST
 from literature import review, tokens
 from experiments import execute, plan
 from inputs import passages, read_file
@@ -19,6 +19,7 @@ def keywords(text):
 
 
 def choose_model():
+    if use_groq(): return groq_model()
     if gemini_key(): return gemini_model()
     if os.getenv("LLM_MODEL"):
         return os.environ["LLM_MODEL"]
@@ -82,7 +83,7 @@ def infer(s,prompt,fields=None):
             return {k:clean_answer(v,len(s["papers"])) for k,v in out.items()}
         return clean_answer(out,len(s["papers"]))
     except (requests.RequestException,ValueError,KeyError,IndexError,StopIteration) as e:
-        s["logs"].append(str(e) if str(e).startswith("Gemini HTTP") else f"Model call failed ({type(e).__name__}).")
+        s["logs"].append(str(e) if str(e).startswith(("Gemini HTTP","Groq ")) else f"Model call failed ({type(e).__name__}).")
         return ""
 
 

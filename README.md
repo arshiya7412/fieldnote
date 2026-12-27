@@ -13,7 +13,7 @@ docker build -t discovery-lab .
 .\.venv\Scripts\python.exe -m streamlit run app.py --server.address localhost
 ```
 
-Open http://localhost:8501 and click **Run discovery** with the default topic. Run **smoke.py** with the same Python interpreter to exercise the live dashboard, write sample.pdf and test recovery from an intentional Python error.
+Open http://localhost:8501 and choose **Machine learning** and click **Run discovery**. Run **smoke.py** with the same Python interpreter to exercise the live dashboard, write sample.pdf and test recovery from an intentional Python error.
 
 ## How it works
 
@@ -28,6 +28,6 @@ Copy .env.example to .env. Keep credentials out of Git.
 
 - For persistent retrieval, create a Pinecone dense cosine index of dimension 1536 and set PINECONE_INDEX and PINECONE_API_KEY. Vectors and source URLs remain in the index under a corpus-specific namespace. Otherwise retrieval runs in memory.
 - For OpenAI-compatible chat completions, set LLM_URL, LLM_MODEL and LLM_API_KEY. The model receives your topic and public paper excerpts. Set VISION=true for image-capable models. Only clicking the image button sends an extracted image.
-- The sidebar reads text and up to six embedded raster images from trusted PDFs. No OCR. Uploaded PDFs are separate from the API experiment.
+- The PDF reader reads text and up to six embedded raster images from trusted PDFs. No OCR. Uploaded PDFs are separate from the API experiment.
 
 Use locally. Check the log for source outages, missing Docker images or model fallback. The feature branch is feature/discovery.

@@ -1,68 +1,25 @@
 import os
+from pathlib import Path
+from base64 import b64encode
+from html import escape
 import streamlit as st
 from agents import pipeline, ask
 from report import extract, report
 
-st.set_page_config(page_title="Discovery Agent",page_icon="🔬")
-st.caption("RESEARCH WORKSPACE   /   ARXIV + PUBMED")
-st.title("Autonomous Multimodal Scientific Discovery Agent")
-st.write("Explore the language of published research and preprints with a reproducible Python experiment.")
-with st.form("search"):
-    topic = st.text_input("Research topic","machine learning",max_chars=150)
-    run = st.form_submit_button("Run discovery",type="primary")
-if run and topic.strip():
-    state = dict(topic=topic.strip(),logs=[],scores=st.session_state.setdefault("scores",{}))
-    st.session_state.study = state
-    with st.spinner("Searching papers, forming a hypothesis and running Docker…"):
-        try:
-            pipeline.invoke(state)
-            if "result" in state:
-                state["report"] = report(state)
-        except Exception as error:
-            state["logs"].append(str(error))
+st.set_page_config(page_title="Fieldnote · Scientific Discovery Agent",layout="wide")
+root = Path(__file__).parent
+st.html(root / "style.css")
+ss = st.session_state
 
-s = st.session_state.get("study")
-if s:
-    st.subheader("Literature review")
-    st.caption(s["topic"])
-    for i,p in enumerate(s.get("papers",[]),1):
-        with st.expander(f"[{i}] "+p["title"]):
-            st.caption(p["source"])
-            st.text(p["authors"] or "Authors unavailable")
-            st.text(p["abstract"])
-            st.link_button("Open source",p["link"])
-    if "hypothesis" in s:
-        st.subheader("Generated hypothesis")
-        st.info(s["hypothesis"])
-    if "code" in s:
-        with st.expander("Python experiment"):
-            st.code(s["code"],language="python")
-    st.subheader("Execution results and graphs")
-    if "result" in s:
-        st.write(s["result"])
-        st.image(s["graph"])
-        st.caption(s["conclusion"])
-    else:
-        st.warning("No result available. See the run log.")
-    with st.expander("Agent activity and debugging logs",expanded="report" not in s):
-        st.code("\n".join(s["logs"]),language=None)
-    if "report" in s:
-        sections,pdf = s["report"]
-        st.subheader("Generated research report")
-        st.download_button("Download PDF",pdf,"research.pdf","application/pdf")
-        with st.expander("Read report"):
-            for heading,body in sections.items():
-                st.markdown("#### "+heading)
-                st.text(body)
 
-with st.sidebar:
-    st.header("PDF reader")
-    st.caption("Optional • Inspect a paper separately from the abstract experiment.")
-    file = st.file_uploader("Research PDF",type="pdf")
+@st.dialog("PDF reader", width="large")
+def reader():
+    st.caption("Inspect text and figures separately from the literature search.")
+    file = st.file_uploader("Choose a research paper",type="pdf")
     if file:
         try:
-            text,images = extract(file.getvalue())
-            st.text_area("Extracted text",text,height=250)
+            text, images = extract(file.getvalue())
+            st.text_area("Extracted text",text,height=250,key=file.file_id)
             st.caption(f"{len(images)} embedded images extracted (up to six)")
             for i,image in enumerate(images):
                 st.image(image)
@@ -70,3 +27,98 @@ with st.sidebar:
                     st.text(ask("Describe the figure and any visible limitations.",image))
         except Exception as err:
             st.error(f"PDF or vision error: {type(err).__name__}")
+
+
+def set_topic(value):
+    ss.topic = value
+    ss.pop("study",None)
+
+
+with st.container(horizontal=True,vertical_alignment="center",key="nav"):
+    petals = "".join(f'<ellipse cx="20" cy="20" rx="8" ry="19" transform="rotate({i} 20 20)"/>' for i in range(0,180,30))
+    logo = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none" stroke="#155644" stroke-width="1.5">{petals}</svg>'
+    st.html(f'<div class="brand"><img width="36" alt="" src="data:image/svg+xml;base64,{b64encode(logo.encode()).decode()}">Fieldnote</div>')
+    if st.button("PDF reader",icon=":material/description:",type="tertiary"):
+        reader()
+    with st.popover("About",type="tertiary"):
+        st.write("**Autonomous Multimodal Scientific Discovery Agent**")
+        st.write("Fieldnote compares up to five relevant abstracts from arXiv and PubMed. It chooses a term and tests whether most abstracts mention it.")
+        st.caption("This small sample is exploratory. Word frequency alone cannot establish a scientific finding.")
+
+s = ss.get("study")
+if not s:
+    art = b64encode((root/"terrain.svg").read_bytes()).decode()
+    st.html(f"""
+    <section class="cover">
+      <div><div class="label">SCIENTIFIC DISCOVERY AGENT</div>
+      <h1>Explore the<br><em>literature.</em></h1>
+      <p>Search arXiv and PubMed, test a hypothesis<br class="wide"> and download your findings as a PDF.</p></div>
+      <img alt="" src="data:image/svg+xml;base64,{art}">
+    </section>""")
+else:
+    st.html(f'<div class="study"><div class="label">RESEARCH STUDY</div><h2>{escape(s["topic"])}</h2></div>')
+
+with st.form("search",border=False):
+    with st.container(horizontal=True,vertical_alignment="center",key="query"):
+        topic = st.text_input("Research topic",key="topic",placeholder="Enter a research topic…",
+                              label_visibility="collapsed",icon=":material/search:",max_chars=150)
+        run = st.form_submit_button("Run discovery",type="primary",icon=":material/arrow_forward:",icon_position="right")
+if run:
+    if topic.strip():
+        state = dict(topic=topic.strip(),logs=[],scores=ss.setdefault("scores",{}))
+        ss.study = state
+        with st.spinner("Reviewing papers and testing the hypothesis in Docker…"):
+            try:
+                pipeline.invoke(state)
+                if "result" in state:
+                    state["report"] = report(state)
+            except Exception as error:
+                state["logs"].append(str(error))
+        st.rerun()
+    else:
+        st.warning("Enter a topic or choose an example below.")
+
+if not s:
+    with st.container(horizontal=True,vertical_alignment="center",key="ideas"):
+        st.html('<span class="hint">Try a topic</span>',width="content")
+        for idea in ["Machine learning","Sleep and memory","Solar energy"]:
+            st.button(idea,on_click=set_topic,args=(idea,))
+    with st.container(horizontal=True,vertical_alignment="center",key="sample"):
+        st.html('<div class="sample"><div class="label">SAMPLE REPORT</div><strong>Machine learning</strong><small>5 abstracts · 2 pages</small></div>')
+        st.download_button("Download PDF",(root/"sample.pdf").read_bytes(),"sample.pdf","application/pdf",icon=":material/download:")
+else:
+    with st.container(horizontal=True,vertical_alignment="center"):
+        st.button("New study",on_click=set_topic,args=("",),icon=":material/add:")
+        if "report" in s:
+            st.download_button("Download report",s["report"][1],"research.pdf","application/pdf",icon=":material/download:")
+    if "result" not in s:
+        st.warning("No result available. See the run log for details.")
+    overview, papers, experiment, details = st.tabs(["Findings","Literature review","Python & logs","Report"])
+    with overview:
+        if "hypothesis" in s:
+            st.html('<div class="label">GENERATED HYPOTHESIS</div>')
+            st.text(s["hypothesis"])
+        if "result" in s:
+            st.html(f'<div class="finding">{escape(s["result"])}</div>')
+            st.image(s["graph"])
+            st.caption(s["conclusion"])
+    with papers:
+        for i,p in enumerate(s.get("papers",[]),1):
+            with st.expander(f"[{i}] "+p["title"]):
+                st.caption(p["source"])
+                st.text(p["authors"] or "Authors unavailable")
+                st.text(p["abstract"])
+                st.link_button("Open source",p["link"])
+    with experiment:
+        st.subheader("Agent activity and debugging logs")
+        st.code("\n".join(s["logs"]),language=None)
+        if "code" in s:
+            st.subheader("Python experiment")
+            st.code(s["code"],language="python")
+    with details:
+        if "report" in s:
+            for heading,body in s["report"][0].items():
+                st.markdown("#### "+heading)
+                st.text(body)
+        else:
+            st.caption("A completed experiment is needed to generate a report.")

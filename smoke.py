@@ -7,7 +7,7 @@ from report import extract
 
 app = AppTest.from_file("app.py",default_timeout=180).run()
 app.text_input[0].set_value("machine learning")
-app.button[0].click().run()
+next(b for b in app.button if b.label=="Run discovery").click().run()
 assert not app.exception, app.exception
 state = app.session_state["study"]
 print(state["logs"])
@@ -25,4 +25,5 @@ with patch("agents.generate", side_effect=lambda s,arm:
     execute(retry)
 assert retry["result"]==state["result"] and retry["scores"]["pandas"][0]==-1
 print(retry["logs"])
+
 

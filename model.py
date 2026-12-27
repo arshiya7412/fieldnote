@@ -5,7 +5,8 @@ import os
 import re
 import numpy as np
 import requests
-from dotenv import load_dotenv
+from dotenv import load_dotenv, dotenv_values
+from pathlib import Path
 
 load_dotenv()
 HOST = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
@@ -16,42 +17,79 @@ SYSTEM = ("You are a scientific research assistant. Answer the user's actual que
           "Distinguish observations, predictions and missing data. Use plain language.")
 
 
+def gemini_key():
+    # Resolve at request time so saving .env works without a restart.
+    settings=dotenv_values(Path(__file__).with_name(".env"))
+    return next((settings.get(k) or os.getenv(k) for k in ("GEMINI_API_KEY","GOOGLE_API_KEY")
+                 if settings.get(k) or os.getenv(k)),None)
+
+
+def gemini_model():
+    return dotenv_values(Path(__file__).with_name(".env")).get("GEMINI_MODEL") or os.getenv("GEMINI_MODEL") or "gemini-3.1-flash-lite"
+
+
+def gemini(content,fields,image):
+    parts=[{"text":content}]
+    if image:
+        parts.append({"inlineData":{"mimeType":"image/png","data":base64.b64encode(image).decode()}})
+    config={"temperature":0.15,"maxOutputTokens":1800}
+    if fields:
+        config.update(responseMimeType="application/json",
+                      responseJsonSchema={"type":"object","properties":{k:{"type":"string"} for k in fields},
+                                          "required":fields})
+    url="https://generativelanguage.googleapis.com/v1beta/models/"+gemini_model()+":generateContent"
+    response=requests.post(url,headers={"x-goog-api-key":gemini_key()},
+        json={"systemInstruction":{"parts":[{"text":SYSTEM}]},
+              "contents":[{"role":"user","parts":parts}],"generationConfig":config},
+        timeout=(5,45))
+    if not response.ok:
+        details=response.json().get("error",{}).get("details",[])
+        if any(d.get("reason")=="CONSUMER_SUSPENDED" for d in details):
+            raise ValueError("Gemini HTTP 403: the API key's Google Cloud project is suspended. Use an active project or resolve its suspension.")
+        raise ValueError(f"Gemini HTTP {response.status_code}. Check key, model and quota.")
+    parts=response.json()["candidates"][0]["content"]["parts"]
+    return "".join(p.get("text","") for p in parts if not p.get("thought")).strip()
+
+
 def ask(prompt, image=None, fields=None, model=None):
     content = prompt
     if fields:
         content += "\nUse a maximum of 50 words per field. Return a JSON object of strings with exactly these keys: " + ", ".join(fields)
-    headers = {}
-    messages = [{"role":"system","content":SYSTEM},{"role":"user","content":content}]
-    external = os.getenv("LLM_MODEL")
-    if external:
-        url = os.environ["LLM_URL"]
-        headers["Authorization"] = "Bearer " + os.getenv("LLM_API_KEY","")
-        if image:
-            messages[-1]["content"] = [{"type":"text","text":content},{"type":"image_url",
-                "image_url":{"url":"data:image/png;base64,"+base64.b64encode(image).decode()}}]
-        body = dict(model=external, messages=messages, temperature=.2, max_tokens=900)
-        if fields:
-            body["response_format"] = {"type":"json_object"}
+    if gemini_key():
+        answer=gemini(content,fields,image)
     else:
-        url = HOST+"/api/chat"
-        body = dict(model=model or LOCAL,messages=messages,stream=False,
-                    options=dict(temperature=.2,num_ctx=4096,num_predict=750 if fields else 350))
-        if image:
-            messages[-1]["images"] = [base64.b64encode(image).decode()]
-        if fields:
-            body["format"] = dict(type="object",properties={f:{"type":"string"} for f in fields},
-                                  required=fields,additionalProperties=False)
-    r = requests.post(url,json=body,headers=headers,timeout=(5,180))
-    r.raise_for_status()
-    data = r.json()
-    answer = (data["choices"][0] if external else data)["message"]["content"].strip()
+        headers = {}
+        messages = [{"role":"system","content":SYSTEM},{"role":"user","content":content}]
+        external = os.getenv("LLM_MODEL")
+        if external:
+            url = os.environ["LLM_URL"]
+            headers["Authorization"] = "Bearer " + os.getenv("LLM_API_KEY","")
+            if image:
+                messages[-1]["content"] = [{"type":"text","text":content},{"type":"image_url",
+                    "image_url":{"url":"data:image/png;base64,"+base64.b64encode(image).decode()}}]
+            body = dict(model=external, messages=messages, temperature=.2, max_tokens=900)
+            if fields:
+                body["response_format"] = {"type":"json_object"}
+        else:
+            url = HOST+"/api/chat"
+            body = dict(model=model or LOCAL,messages=messages,stream=False,
+                        options=dict(temperature=.2,num_ctx=4096,seed=42,num_predict=430 if fields else 240))
+            if image:
+                messages[-1]["images"] = [base64.b64encode(image).decode()]
+            if fields:
+                body["format"] = dict(type="object",properties={f:{"type":"string"} for f in fields},
+                                      required=fields,additionalProperties=False)
+        r = requests.post(url,json=body,headers=headers,timeout=(5,180))
+        r.raise_for_status()
+        data = r.json()
+        answer = (data["choices"][0] if external else data)["message"]["content"].strip()
     if not answer:
         raise ValueError("Empty model response")
     if fields:
         obj = json.loads(answer)
         if not all(isinstance(obj.get(k),str) and obj[k].strip() for k in fields):
             raise ValueError("Incomplete model response")
-        return obj
+        return {k:obj[k].strip() for k in fields}
     return answer
 
 

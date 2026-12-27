@@ -1,4 +1,5 @@
 import hashlib
+from functools import lru_cache
 from model import vectors as encode
 import os
 import re
@@ -10,7 +11,7 @@ import requests
 
 
 def fetch(url, **params):
-    response = requests.get(url, params=params, timeout=18)
+    response = requests.get(url, params=params, timeout=(3,6))
     response.raise_for_status()
     return response.content
 
@@ -89,10 +90,15 @@ def rank(topic, papers, logs):
     return [papers[i] for i in np.argsort(-(np.array(vectors) @ q))[:5]]
 
 
+@lru_cache(maxsize=64)
+def search(fn,query,window):
+    return list(fn(query))
+
+
 def review(state):
     papers = []
     with ThreadPoolExecutor(2) as pool:
-        jobs = {f.__name__:pool.submit(lambda fn:list(fn(state["query"])), f)
+        jobs = {f.__name__:pool.submit(search, f, state["query"],int(time.time()//900))
                 for f in (arxiv,pubmed)}
         for name,job in jobs.items():
             try:
@@ -105,5 +111,6 @@ def review(state):
     if not papers:
         state["logs"].append("No external abstracts retrieved.")
         return state
+    state["corpus"]=papers
     state["papers"].extend(rank(state["query"], papers, state["logs"]))
     return state

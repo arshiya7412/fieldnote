@@ -1,9 +1,8 @@
 """Experiments are compiled from validated inputs. Model prose is never executable."""
-import base64
 import re
-from pathlib import Path
+
 import numpy as np
-from model import vectors
+
 from sandbox import sandbox
 
 HEADER = """import base64, io, json
@@ -64,6 +63,9 @@ values=[signed(pairs[:,0]),signed(pairs[:,1])]
 def table_test(s, frame):
     df = frame.select_dtypes(include="number").replace([np.inf,-np.inf],np.nan)
     names = [c for c in df if df[c].nunique()>1 and str(c).lower() not in ("id","index")]
+    if s.get("selected"):
+        names=s["selected"]
+        df=df[names]
     if names and (len(names)==1 or re.search("forecast|time series|trend over time",s["question"],re.I)):
         if re.search("forecast|time series|trend over time",s["question"],re.I) or any(str(c).lower() in ("time","date","year") for c in frame):
             return series_test(s,df,names[-1])
@@ -74,6 +76,8 @@ def table_test(s, frame):
     target = next((c for c in mentioned if re.search(r"(?:predict|estimate|forecast)\s+"+re.escape(str(c).lower()),q)),None)
     y = target if target is not None else (mentioned[-1] if mentioned else names[-1])
     x = next(c for c in mentioned+names if c!=y)
+    if s.get("selected"):
+        x,y=names
     rows = df[[x,y]].dropna().to_numpy(dtype=float)
     if len(rows)<10:
         return False
@@ -98,119 +102,13 @@ values = [mae(test[:,1]-y.mean()),mae(test[:,1]-pred)]
     return True
 
 
-def digits(s):
-    requested=re.search(r"(?:noise|sigma|sd)\s*(?:level|of|=|:)?\s*(\d+(?:\.\d+)?)",s.get("question",""),re.I)
-    sigma=float(requested[1]) if requested else 3.0
-    if not 0<sigma<=16:
-        raise ValueError("Use a positive pixel noise scale up to 16.")
-    payload = base64.b64encode(Path(__file__).with_name("digits.npz").read_bytes()).decode()
-    ref=next((i for i,p in enumerate(s.get("papers",[]),1) if re.search(r"robust|validation|generaliz",p["abstract"],re.I)),None)
-    context=(f"Source [{ref}] discusses robustness, validation or generalization. " if ref else "")
-    s.update(kind="Classification benchmark",gap=context+"How much digit classification accuracy survives a controlled input shift on a held-out test split?",
-             hypothesis="A nearest-centroid digit classifier will be less accurate when test images contain pixel noise.",
-             method=f"Use 1,797 real 8×8 handwritten digits from UCI via scikit-learn. Seed 42 selects 360 held-out images. Fit class centroids on the remainder. Compare clean images to the same images with Gaussian pixel noise (SD {sigma:g}, clipped to 0–16).",
-             limit="Noise is simulated. The split is by image, so these scores cannot establish generalization to unseen writers or other tasks.",
-             labels=["Clean","Noisy"],metric="Accuracy (%)",direction=-1,
-             dataset="Alpaydin & Kaynak. Optical Recognition of Handwritten Digits. UCI Machine Learning Repository. https://doi.org/10.24432/C50P49")
-    s["body"] = f"""d=np.load(io.BytesIO(base64.b64decode({payload!r})))
-X,y=d['X'].astype(float),d['y']
-ix=rng.permutation(len(y))
-train,test=ix[360:],ix[:360]
-centers=np.array([X[train][y[train]==i].mean(0) for i in range(10)])
-clean=X[test]
-noisy=np.clip(clean+rng.normal(0,{sigma!r},clean.shape),0,16)
-predictions=[]
-def accuracy(a):
-    pred=((a[:,None]-centers)**2).sum(2).argmin(1)
-    predictions.append(pred)
-    return 100*(1-mae(pred.astype(int)-y[test].astype(int) != 0))
-values=[accuracy(clean),accuracy(noisy)]
-truth=y[test]
-ok,changed=[v==truth for v in predictions]
-extra=[int((ok & ~changed).sum()),int((~ok & changed).sum())]
-for digit in range(10):
-    mask=truth==digit
-    extra.extend([int(mask.sum()),int(ok[mask].sum()),int(changed[mask].sum())])
-    extra.extend(clean[np.flatnonzero(mask)[0]].tolist())
-"""
-
-
-def solar(s):
-    q=s.get("question","").lower()
-    lat=re.search(r"latitude\s*(?:of|=|:)?\s*(\d+(?:\.\d+)?)",q)
-    angle=re.search(r"tilt(?:ed)?\s*(?:of|=|:|at|by)?\s*(\d+(?:\.\d+)?)",q)
-    latitude=float(lat[1]) if lat else 30.0
-    tilt=float(angle[1]) if angle else latitude
-    if not 0<=latitude<90 or not 0<=tilt<=90:
-        raise ValueError("Use a latitude from 0 to below 90 and a tilt from 0 to 90 degrees.")
-    s.update(kind="Solar geometry simulation",gap=f"How sensitive is idealized equinox collection to panel tilt at {latitude:g}° N?",
-             hypothesis=f"At {latitude:g}° N, an equator-facing panel tilted {tilt:g}° receives more direct equinox energy than a horizontal panel.",
-             method="Simulate one equinox day. Assume constant direct normal irradiance of 1 kW/m² during daylight. Integrate the positive cosine of incidence over 12 hours at one-minute resolution.",
-             limit="Idealized geometry only. Clouds, diffuse light, temperature and conversion losses are excluded. This is not measured electricity production.",
-             labels=["Horizontal",f"Tilt {tilt:g}°"],metric="Direct energy (kWh/m²)",direction=1)
-    s["body"] = f"""hour=np.linspace(-90,90,721)
-def energy(tilt):
-    flux=np.maximum(0,np.cos(np.radians({latitude!r}-tilt))*np.cos(np.radians(hour)))
-    return 12*mae((flux[1:]+flux[:-1])/2)
-values=[energy(0),energy({tilt!r})]
-"""
-
-
-def evidence_test(s):
-    # Test a literature-level question only. No patient or lab outcomes are inferred.
-    texts=[p["abstract"] for p in s["papers"]]
-    if len(texts)<3:
-        texts=[x for t in texts for x in re.split(r"(?<=[.!?])\s+",t) if len(x)>45]
-    if len(texts)<3:
-        s["limit"]="Too little independent material for a comparison. Provide a dataset or additional sources."
-        return
-    a,b = s["focus"],s["alternative"]
-    arr=vectors([a,b]+texts,s["logs"])
-    if np.allclose(arr[0],arr[1]):
-        s["limit"]="The two concepts could not be separated. A more specific research question is needed."
-        return
-    similarities=arr[2:]@arr[:2].T
-    if np.allclose(similarities[:,0],similarities[:,1]):
-        s["limit"]="No measurable difference between the concept vectors. Provide more text or a numeric dataset."
-        return
-    scores=similarities.tolist()
-    s["contrast"]=(a,b)
-    metric="cosine similarity"
-    s.update(kind="Evidence comparison",hypothesis=f'Across these excerpts, “{a}” has higher mean text similarity than “{b}”.',
-             method=f"Compare {len(texts)} retrieved passages with each concept using {metric} ({'MiniLM' if arr.shape[1]==384 else 'TF-IDF'}). Bootstrap paired differences 2,000 times with seed 42. A = {a}. B = {b}.",
-             limit="This measures relative coverage in selected text. Selection bias and related excerpts limit the bootstrap range. Testing the substantive hypothesis needs independent observations.",
-             labels=[a[:25],b[:25]],metric="Mean cosine similarity",direction=-1)
-    s["body"]=f"""pairs=np.array({scores!r})
-delta=pairs[:,0]-pairs[:,1]
-draws=rng.choice(delta,(2000,len(delta))).mean(axis=1)
-values=[pairs[:,0].mean(),pairs[:,1].mean()]
-extra=np.percentile(draws,[2.5,97.5]).tolist()
-"""
-
-
-def choose_test(s):
-    if s.get("frame") is not None:
-        if table_test(s,s["frame"]):
-            s["experiment_gap"]=s["gap"]
-            return
-        s["logs"].append("Regression requires two variable numeric columns and 10 complete rows.")
-    q=s["topic"].lower().strip(" .?!")
-    if (q in ("machine learning","classification","machine learning classification")
-                              or re.search("handwritten digit|digit recognition|mnist",q)):
-        digits(s)
-    elif (q=="solar energy" or re.search("panel tilt|solar geometry|solar.*tilt|tilt.*solar",q)):
-        solar(s)
-    if "body" in s:
-        s["experiment_gap"]=s["gap"]
-
-
 def generate(s,arm):
     means = {"numpy":"np.mean(np.abs(a))","python":"sum(abs(float(v)) for v in a)/len(a)",
              "norm":"np.linalg.norm(a.astype(float),ord=1)/len(a)",
              "sum":"np.abs(a.astype(float)).sum()/a.size"}
     code = HEADER+"def mae(a): return "+means[arm]+"\n"
     code += f"labels={s['labels']!r}\nmetric={s['metric']!r}\nextra=[]\n"+s["body"]
-    if s["kind"] in ("Evidence comparison","Paired observations"):
+    if s["kind"] in ("Paired observations",):
         code=code.replace("pairs[:,0].mean(),pairs[:,1].mean()",
                           "signed(pairs[:,0]),signed(pairs[:,1])")
         code=code.replace("pairs=", "def signed(a): return mae(a.clip(min=0))-mae((-a).clip(min=0))\npairs=")
@@ -218,14 +116,7 @@ def generate(s,arm):
 
 
 def execute(s):
-    if s.get("chat"):
-        return s
-    s["research_gap"]=s.get("gap","")
-    if "body" not in s and "focus" not in s:
-        choose_test(s)
-    if "body" not in s:
-        evidence_test(s)
-    if "body" not in s:
+    if s.get("chat") or not s.get("body"):
         return s
     s["logs"].append("Experiment: "+s["kind"])
     scores=s["scores"]
@@ -251,9 +142,6 @@ def execute(s):
             a,b=s["labels"]
             s["graph"]=graph
             s["measurements"]=[x,y]
-            if s["kind"]=="Classification benchmark":
-                s["switches"]=values[2:4]
-                s['digit_rows']=[values[i:i+67] for i in range(4,len(values),67)]
             s["result"]=f"{s['metric']} — {a}: {x:.4g}, {b}: {y:.4g}."
             if len(values)==4:
                 diff=(y-x)*s["direction"]
@@ -265,18 +153,89 @@ def execute(s):
                 supported=(y-x)*s["direction"]>0
             s["conclusion"]=("The observed direction matched the prediction. " if supported else
                              "The prediction was not supported in this run. ")+s["limit"]
-            if s["kind"]=="Classification benchmark":
-                s["answer"]=(f"On 360 held-out handwritten digits, the classifier got {round(3.6*x)} right on clean images "
-                             f"and {round(3.6*y)} right after adding noise. Accuracy changed by {y-x:+.2f} percentage points. "
-                             "Testing the same images twice isolates sensitivity to this particular noise level.")
-            elif s["kind"]=="Solar geometry simulation":
-                s["answer"]=(f"Under the specified equinox assumptions, the tilted panel collected {y-x:+.3f} kWh/m² "
-                             f"relative to the horizontal panel. The model integrates direct sunlight over the day.")
-            elif s.get("answer")==s.get("gap"):
-                if s["kind"]=="Paired observations":
-                    s["answer"]=f"The average within-row change from {a} to {b} was {y-x:+.4g}. "+s["limit"]
-                elif s["kind"] in ("Ordered forecast","Held-out regression"):
-                    s["answer"]=(f"{b} changed the average absolute error by {y-x:+.4g} relative to {a.lower()}. "
-                                 f"On the held-out observations, {min(x,y):.4g} was the lowest error.")
+            if s["kind"] in ("Held-out regression","Ordered forecast"):
+                change=(x-y)/x*100 if x else None
+                detail=f" The error fell by {change:.1f}%." if change is not None and change>0 else ""
+                s["answer"]=f"On withheld rows, {b.lower()} had a mean absolute error of {y:.4g}, compared with {x:.4g} for the {a.lower()} baseline."+detail
+            elif s["kind"]=="Paired observations":
+                s["answer"]=f"The mean change from {a} to {b} was {y-x:+.4g}."
+            elif s["kind"]=="Model sensitivity":
+                s["answer"]=f"Under the supplied equation, the output changed from {x:.5g} to {y:.5g} as the input moved from {a} to {b}."
             break
     return s
+
+def formula_test(s, draft):
+    """Compile only arithmetic supplied by the user or present verbatim in a source."""
+    import ast, math
+    # An explicitly supplied formula and range outrank inferred parameters.
+    request=re.search(r"(?:^|;)\s*\w+\s*=\s*([^;]+);\s*([A-Za-z]+)\s*=\s*(-?[\d.]+)\s+to\s+(-?[\d.]+)\s*;\s*(higher|lower)\b",s["question"],re.I)
+    if request and re.search(r"\b"+request[2]+r"\b",request[1]):
+        draft=dict(formula=request[1],low=request[3],high=request[4],direction=request[5].lower())
+    expr=draft.get("formula","").strip()
+    if not expr or len(expr)>100 or expr.lower()=="none":
+        return False
+    material=[s["question"]]+[p["abstract"] for p in s["papers"]]
+    norm=lambda x: re.sub(r"\s+","",x).replace("^","**")
+    if not any(re.search(r"(?<![\w.*+/-])"+re.escape(norm(expr))+r"(?![\w.*+/-])",norm(text)) for text in material):
+        return False
+    try:
+        root=ast.parse(norm(expr),mode="eval")
+        if len(list(ast.walk(root)))>32:
+            return False
+        names={node.id for node in ast.walk(root) if isinstance(node,ast.Name)}
+        if len(names)!=1:
+            return False
+        name=names.pop()
+        for node in ast.walk(root):
+            if not isinstance(node,(ast.Expression,ast.BinOp,ast.UnaryOp,ast.Name,ast.Load,
+                                    ast.Constant,ast.Add,ast.Sub,ast.Mult,ast.Div,ast.USub,ast.Pow)):
+                return False
+            if isinstance(node,ast.Constant) and (type(node.value) not in (float,int) or abs(node.value)>1e8):
+                return False
+            if isinstance(node,ast.Pow) and sum(isinstance(i,ast.Pow) for i in ast.walk(root))>1:
+                return False
+            if isinstance(node,ast.BinOp) and isinstance(node.op,ast.Pow) and (
+                    not isinstance(node.right,ast.Constant) or not 0<node.right.value<=8):
+                return False
+        low,high=float(draft["low"]),float(draft["high"])
+        if not -1e6<=low<high<=1e6:
+            return False
+        direction={"higher":1,"lower":-1}[draft["direction"].lower()]
+    except (SyntaxError,TypeError,ValueError,KeyError,OverflowError):
+        return False
+    question=f"How does {expr} change when {name} moves from {low:g} to {high:g}?"
+    s.update(kind="Model sensitivity",gap=question,labels=[f"{name} = {low:g}",f"{name} = {high:g}"],
+             metric="Model output",direction=direction,
+             hypothesis=f"Under {expr}, the output at {name} = {high:g} will be {draft['direction']} than at {name} = {low:g}.",
+             method=f"Evaluate the supplied expression {expr} at two scenario inputs, {low:g} and {high:g}. Compare the numerical outputs with the predicted direction.",
+             limit="This checks a mathematical model at two inputs. It does not establish that the model describes real observations.")
+    for node in ast.walk(root):
+        if isinstance(node,ast.Name):
+            node.id="x"
+    s["body"]=f"x=np.array([{low!r},{high!r}],dtype=float)\nvalues={ast.unparse(root)}\n"
+    return True
+
+
+def plan(s,draft):
+    frame=s.get("frame")
+    if frame is not None:
+        cols=[str(c) for c in frame.select_dtypes(include="number").columns]
+        q=s["question"].lower()
+        matches=sorted([c for c in cols if re.search(r"(?<!\w)"+re.escape(c.lower())+r"(?!\w)",q)],
+                       key=lambda c:q.find(c.lower()))
+        if re.search("forecast|time series",q) and len(matches)==1:
+            return series_test(s,frame,matches[0])
+        if len(matches)==2:
+            x,y=matches
+            if re.search(r"(predict|estimate)\s+"+re.escape(x.lower()),q):
+                x,y=y,x
+        else:
+            x,y=draft.get("x"),draft.get("y")
+        if x in cols and y in cols and x!=y:
+            s["selected"]=[x,y]
+            if draft.get("analysis")=="paired" and not re.search("predict|regress",q):
+                rows=frame[[x,y]].dropna().to_numpy(dtype=float)
+                if len(rows)>=10 and np.isfinite(rows).all():
+                    return paired_test(s,rows,x,y)
+            return table_test(s,frame)
+    return formula_test(s,draft)

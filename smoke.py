@@ -1,54 +1,58 @@
-"""Integration checks with public APIs, configured models, Streamlit and Docker."""
+"""Run with python smoke.py. Docker required. No API credentials used."""
+import base64
+import json
 from pathlib import Path
-from unittest.mock import patch
-from io import BytesIO
+from unittest.mock import Mock, patch
 import pandas as pd
-from streamlit.testing.v1 import AppTest
-from agents import pipeline
-from experiments import execute, generate
-from report import extract, report
+from model import ask
+from agents import hypothesize, validate_gap
+from experiments import plan, execute, generate
+from report import report, extract
 
-def run(q="",**kwargs):
-    s=dict(question=q,logs=[],scores={},**kwargs)
-    pipeline.invoke(s)
-    print(s["topic"],s["logs"],s.get("result"),flush=True)
-    assert s.get("answer") and s.get("graph") and s.get("research_gap")
-    return s
+def state():
+    return dict(question="",topic="test",name="test.csv",logs=[],scores={},papers=[],model="test")
 
-
-def submit(app,question):
-    app.text_input[0].set_value(question)
-    next(b for b in app.button if b.label=="Run discovery").click().run()
-    assert not app.exception,app.exception
-    return app.session_state["study"]
-
+def run():
+    fake=Mock(ok=True)
+    fake.json.return_value={"candidates":[{"content":{"parts":[{"text":'{"answer":"checked"}'}]}}]}
+    with patch("model.gemini_key",return_value="test-secret"),patch("model.requests.post",return_value=fake) as post:
+        assert ask("test",fields=["answer"])=={"answer":"checked"}
+        args=post.call_args
+        assert "test-secret" not in args.args[0]
+        assert args.kwargs["headers"]["x-goog-api-key"]=="test-secret"
+        assert args.kwargs["timeout"]==(5,45)
+        fake.ok=False
+        fake.status_code=429
+        try: ask("test")
+        except ValueError as e: assert "429" in str(e) and "test-secret" not in str(e)
+        else: raise AssertionError("Quota error swallowed")
+    s=state()
+    s.update(question="Predict outcome from input",frame=pd.DataFrame({"input":range(30),"outcome":[3*x+2 for x in range(30)]}))
+    hypothesize(s)
+    with patch("experiments.generate",side_effect=lambda s,a:"raise ValueError('deliberate')" if a=="numpy" else generate(s,a)):
+        execute(s)
+    assert s["result"] and s["scores"]["numpy"][0]==-1
+    assert s["measurements"][1]<1e-10
+    sections,pdf=report(s)
+    text,images=extract(pdf)
+    assert images and "Experimental Results" in text
+    s=state()
+    s["question"]="Cooling response; y = 2*x**2; x = 1 to 4; higher"
+    assert plan(s,{})
+    execute(s)
+    assert s["measurements"]==[2,32]
+    s=state()
+    s["question"]="Cooling response"
+    assert not plan(s,dict(formula="2*x**2",low="1",high="4",direction="higher"))
+    assert not plan(s,dict(formula="__import__('os').system('echo unsafe')",low="1",high="4",direction="higher"))
+    s=state()
+    s["papers"]=[dict(title="Existing study",abstract="This experiment already measures cooling under repeated external heat exposure.",source="Test",authors="",link="")]
+    with patch("model.vectors",return_value=__import__("numpy").ones((2,3))),patch("agents.infer",return_value=dict(verdict="addressed",quote="already measures cooling under repeated external heat exposure",reason="The source measures the proposed outcome.")):
+        assert "replication" in validate_gap(s,"Does cooling change?")
+    with patch("model.vectors",return_value=__import__("numpy").ones((2,3))),patch("agents.infer",return_value=dict(verdict="open",quote="Invented quote with no supporting words in source",reason="No evidence")):
+        assert "unverified" in validate_gap(s,"Does cooling change?")
+    print("PASS: Gemini request contract, quota handling, Docker repair, regression, PDF, equation provenance, and counterevidence audit.")
 
 if __name__=="__main__":
-    app=AppTest.from_file("app.py",default_timeout=600).run()
-    state=submit(app,"machine learning")
-    print(state["logs"],state.get("result"),flush=True)
-    assert state["papers"] and state["kind"]=="Classification benchmark"
-    sections,pdf=state["report"]
-    text,images=extract(pdf)
-    assert images and "Experimental Results" in text and "References" in text
-    Path("Fieldnote-Research-Report.pdf").write_bytes(pdf)
-    s=submit(app,"What exactly was measured?")
-    assert s["history"] and s["result"]==state["result"]
-    print("Follow-up:",s["history"][-1],flush=True)
-    retry=dict(topic="solar energy",question="",gap="Panel tilt",logs=[],scores={})
-    with patch("experiments.generate",side_effect=lambda s,arm:
-               "print(undefined_name)" if arm=="numpy" else generate(s,arm)):
-        execute(retry)
-    assert retry["scores"]["numpy"][0]==-1 and "7.639" in retry["result"]
-    print("Retry:",retry["logs"],retry["result"],flush=True)
-    df=pd.DataFrame({"hours":range(1,41),"score":[2*i+3 for i in range(1,41)]})
-    table=run("Predict score from hours",name="test.csv",data=df.to_csv(index=False).encode())
-    assert table["kind"]=="Held-out regression" and "Linear model: 0" in table["result"]
-    next(b for b in app.button if b.label=="New study").click().run()
-    app.get("file_uploader")[0].upload("Fieldnote-Research-Report.pdf",pdf,"application/pdf").run()
-    document=submit(app,"")
-    print(document["logs"], document.get("result"),document.get("prediction"),flush=True)
-    assert document["papers"][0]["title"].startswith("Fieldnote-Research-Report.pdf")
-    assert document.get("report") and document.get("result")!=state["result"]
-    print("PASS")
+    run()
 

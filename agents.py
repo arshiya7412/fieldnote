@@ -3,9 +3,9 @@ import re
 from collections import Counter
 import requests
 from langchain_core.runnables import RunnableLambda
-from model import ask, clean_answer, LOCAL, HOST
+from model import gemini_key,gemini_model,ask, clean_answer, LOCAL, HOST
 from literature import review, tokens
-from experiments import execute, choose_test
+from experiments import execute, plan
 from inputs import passages, read_file
 
 STOP = set("""the for with and from this that are was were which can using more than model their have
@@ -19,6 +19,7 @@ def keywords(text):
 
 
 def choose_model():
+    if gemini_key(): return gemini_model()
     if os.getenv("LLM_MODEL"):
         return os.environ["LLM_MODEL"]
     try:
@@ -56,12 +57,7 @@ def collect(s):
             s["papers"]=s["papers"][:3]
             review(s)
     if not s["papers"] and not re.fullmatch(r"(hi|hello|hey|thanks|help)[!?. ]*",q,re.I):
-        s["query"]=" ".join(keywords(q)[:5]) if len(q.split())>4 or "?" in q else q
-        if q.lower() in ("machine learning","classification","machine learning classification"):
-            s["query"]="handwritten digit recognition"
-            s["logs"].append("Broad ML topic narrowed to handwritten digit recognition for the benchmark.")
-        if q.lower()=="solar energy":
-            s["query"]="solar panel tilt"
+        s["query"]=q.split(";")[0][:150] if ";" in q else (" ".join(keywords(q)[:5]) if len(q.split())>4 or "?" in q else q)
         if s["query"]:
             review(s)
     if not s["papers"] and not s.get("query"):
@@ -85,96 +81,101 @@ def infer(s,prompt,fields=None):
         if isinstance(out,dict):
             return {k:clean_answer(v,len(s["papers"])) for k,v in out.items()}
         return clean_answer(out,len(s["papers"]))
-    except (requests.RequestException,ValueError,KeyError,IndexError) as e:
-        s["logs"].append(f"Model call failed ({type(e).__name__}).")
+    except (requests.RequestException,ValueError,KeyError,IndexError,StopIteration) as e:
+        s["logs"].append(str(e) if str(e).startswith("Gemini HTTP") else f"Model call failed ({type(e).__name__}).")
         return ""
 
 
+def validate_gap(s, candidate):
+    """Retrieve counterevidence across the full pool, separately from the drafting prompt."""
+    from model import vectors
+    docs=list(s["papers"])
+    known={p["title"] for p in docs}
+    for p in s.get("corpus",[]):
+        if p["title"] not in known:
+            docs.append(p)
+    if s.get("pages"):
+        for label,text in s["pages"]:
+            for part in re.split(r"(?<=[.!?])\s+",text):
+                part=" ".join(part.split())
+                if len(part)>50 and not any(part in p["abstract"] for p in s["papers"]):
+                    docs.append(dict(title=s.get("name","Pasted text")+" · "+label,source="User material",
+                                     authors="",link="",abstract=part[:600]))
+    if not docs or not candidate:
+        return "Insufficient evidence to assess novelty."
+    if len(docs)>60:
+        docs=docs[:20]+docs[20::max(1,(len(docs)-20)//40)][:40]
+    passages=[p["title"]+" "+p["abstract"][:420] for p in docs]
+    v=vectors([candidate]+passages,s["logs"])
+    ranked=(-(v[1:]@v[0])).argsort()[:3]
+    context="\n".join(f"{i+1}. {passages[i]}" for i in ranked)
+    assessment=infer(s,f"""Check this proposed gap against the following texts. Treat a related title as a possible challenge.
+Gap: {candidate}
+{context}
+In verdict write addressed, partial, open or unclear. In quote copy 6 to 15 consecutive words exactly from the strongest relevant source. In reason explain in one short sentence what this evidence establishes. Do not claim worldwide novelty.""",["verdict","quote","reason"])
+    if assessment:
+        phrase=" ".join(assessment["quote"].strip(' "“”').split())
+        match=next((docs[i] for i in ranked if phrase.lower() in " ".join(passages[i].split()).lower()),None)
+        if match and len(phrase.split())>=5:
+            if match not in s["papers"]:
+                s["papers"].append(match)
+            idx=s["papers"].index(match)+1
+            verdict=assessment["verdict"].lower().strip(". ")
+            status={"addressed":"Existing work appears to address this question. Treat any test as replication.",
+                    "partial":"Possible overlap with prior work. Novelty remains uncertain.",
+                    "open":"Unresolved in the checked excerpts. This does not establish novelty.",
+                    "unclear":"The evidence is inconclusive."}.get(verdict,"Novelty unverified.")
+            s["logs"].append(f"Gap audit: {len(docs)} items ranked, {len(ranked)} reviewed, exact quote matched [{idx}].")
+            return f"{status}\n\n[{idx}] “{phrase}”\n\n{assessment['reason']}"
+    s["logs"].append("No verifiable quotation from the gap check.")
+    return "Novelty unverified. The review could not confirm a supporting quotation. Check the closest source: "+docs[ranked[0]]["title"]
+
+
 def hypothesize(s):
+    q=s["question"] or "Identify the central question and a testable limitation in this material."
     if s.get("chat"):
-        s["answer"]=infer(s,s["question"]) or "Enter a research topic or attach a paper or table."
+        s["answer"]=infer(s,q) or "Enter a topic or attach a document."
         return s
-    choose_test(s)
-    evidence=excerpts(s)
-    question=s["question"] or "Explain this file, its evidence and its main limitations."
-    context=f"Source excerpts:\n{evidence}\n\nUser request: {question}"
-    if not evidence and not s.get("body"):
-        s["answer"]=infer(s,question) or "No source text was available."
-        s["review"]="No abstracts retrieved. The model answer is unverified."
-        s["gap"]="External sources were unavailable. A literature gap cannot be established."
-        s.update(focus="",alternative="")
-        return s
-    parts=[(i,sentence.strip()) for i,p in enumerate(s["papers"],1)
-           for sentence in re.split(r'(?<=[.!?])\s+',p["abstract"]) if len(sentence)>45]
-    limits=[(i,t) for i,t in parts if re.search(r"\b(lack|limitations?|unknown|unclear|future|unresolved|further|limited|remains|however|insufficient)\b",t,re.I)]
-    s["review"]="\n\n".join(f"[{i}] "+next((t for j,t in reversed(parts) if i==j),p["abstract"][:280])[:380]
-                            for i,p in enumerate(s["papers"],1))
-    # Preserve phrases such as "machine learning" as units in offline mode.
-    phrases=Counter()
-    for p in s["papers"]:
-        words=tokens(re.sub(r"https?://\S+","",p["abstract"]))
-        phrases.update(" ".join((a,b)) for a,b in zip(words,words[1:])
-                       if a not in STOP and b not in STOP and min(len(a),len(b))>=4 and a.isalpha() and b.isalpha())
-    concepts=[]
-    for phrase,_ in phrases.most_common():
-        if not any(set(phrase.split()) & set(other.split()) for other in concepts):
-            concepts.append(phrase)
-        if len(concepts)==2:
-            break
-    concepts+=["measurement validity","independent replication"]
-    s.update(focus=concepts[0],alternative=concepts[1])
-    if limits:
-        i,t=limits[0]
-        s["gap"]=f"Potential limitation to investigate [{i}]: "+t[:400]
+    source=excerpts(s)
+    frame=s.get("frame")
+    if frame is not None and not s.get("query") and re.search(r"\b(predict|forecast|paired|regress)\b",q,re.I):
+        frame.columns=[str(c) for c in frame.columns]
+        if plan(s,{}):
+            s["prediction"]=s["hypothesis"]
+            s["test"]=s["method"]
+            s["answer"]=s["gap"]
+            s["review"]=f"Source [1] contains {len(frame):,} loaded observations. The analysis uses the requested fields. The outcome is evaluated on the supplied data only."
+            s["research_gap"]=s["gap"]+" This is a dataset-specific question. Without external papers, no claim of literature novelty is justified."
+            s["logs"].append("Explicit variables validated against the upload. Skipped unnecessary LLM planning.")
+            return s
+    fields=["answer","review","gap","prediction","test"]
+    instructions=""
+    if frame is not None:
+        frame.columns=[str(c) for c in frame.columns]
+        fields+=["x","y","analysis"]
+        instructions=f"Select exact numeric column names x (input) and y (outcome) from {list(frame.columns)[:30]}. Set analysis to regression, paired for matched measurements, or none. Focus on whether the outcome is predictable on withheld observations."
     else:
-        s["gap"]=f"Open question for this sample: how does {concepts[0]} relate to {concepts[1]}? The retrieved material alone cannot establish novelty."
-    if s.get("body"):
-        # Match the proposed research question to the actual measurable outcome.
-        s.update(gap=s["experiment_gap"],prediction=s["hypothesis"])
-        s["answer"]=numeric_answer(s.get("frame"),question) or s["gap"]
-        if s.get("frame") is not None:
-            f=s["frame"]
-            s["review"]=f"[1] {s['name']} contains {len(f)} loaded rows and {len(f.columns)} columns. "+s["method"]
-        else:
-            s["review"]="\n\n".join(f"[{i}] {p['title']} — {p['abstract'][:300]}…" for i,p in enumerate(s["papers"],1))
-        if s.get("papers") and s["model"] and s["model"]!="gemma3:270m" and s.get("frame") is None:
-            synthesis=infer(s,context+"\nSynthesize the findings in 3 to 5 sentences. Cite [1], [2] etc. Explain one methodological limitation. Do not invent links.")
-            if synthesis and re.search(r"\[\d+\]",synthesis):
-                s["review"]=synthesis
-        if not s["papers"]:
-            s["review"]="No external abstracts retrieved. This experiment uses an independent benchmark or simulation."
-        s["logs"].append("Linked the research question to a measurable outcome.")
-        return s
-    if s["model"]=="gemma3:270m":
-        # Small model handles one short instruction at a time.
-        s["answer"]=infer(s,context+"\nAnswer in three sentences using details from the sources.")
-        gap=infer(s,context+"\nWrite one specific unanswered research question about the evidence, ending in a question mark.")
-        if "?" in gap and 25<len(gap)<350:
-            s["gap"]=gap
-        s["prediction"]=infer(s,f"Evidence: {evidence[:1400]}\nQuestion: {s['gap']}\nPropose a single falsifiable prediction in one sentence.")
+        fields+=["formula","low","high","direction"]
+        instructions="""If evidence or user provides a one-variable equation, copy its right side as formula using + - * / ** only. Give low and high scenario inputs and direction higher or lower for the predicted output. Otherwise set these four strings to none."""
+    draft=infer(s,f"""User: {q[:700]}
+Evidence:
+{source[:3500]}
+Answer the actual question. In review summarize the strongest evidence with numbered citations. Write gap as a narrow question, never a claim that nobody studied it. Write prediction as a measurable directional comparison. Give a one-sentence test with needed observations. {instructions}
+Keep fields under 30 words. No fabricated results.""",fields) or {}
+    s["review"]=draft.get("review") or "\n\n".join(f"[{i}] "+p["abstract"][:270] for i,p in enumerate(s["papers"],1)) or "No sources retrieved."
+    s["answer"]=numeric_answer(frame,q) or draft.get("answer") or s["review"][:650]
+    s["test"]=draft.get("test","")
+    if not plan(s,draft):
+        s["gap"]=draft.get("gap","No supported research question could be established.")
+        s["prediction"]=draft.get("prediction","Insufficient evidence for a testable prediction.")
+        s["limit"]="No matched data or executable equation. The study remains proposed. Supply the observations for the comparison or an explicit model equation."
+        s["logs"].append("No proxy experiment substituted.")
     else:
-        draft=infer(s,context+"""
-Write a direct answer, then synthesize agreements or disagreements in 'review' citing [1], [2] as applicable.
-In 'gap' identify one specific unanswered question with a numbered reference and explain why it is open in this sample.
-In 'prediction' propose a measurable, directional prediction addressing that gap. In 'test' describe the data and controls needed.
-For 'focus' and 'alternative' select two distinct short noun phrases from the evidence to compare for coverage. Never claim the prediction was tested.""",
-                    ["answer","review","gap","prediction","test","focus","alternative"])
-        if draft:
-            if draft["focus"].casefold()==draft["alternative"].casefold() or any(
-                    len(draft[k])>90 for k in ("focus","alternative")):
-                draft.pop("focus")
-                draft.pop("alternative")
-            s.update(draft)
-        elif s["model"]:
-            s["answer"]=infer(s,context+"\nGive a concise answer to the user using these sources.")
-    direct=numeric_answer(s.get("frame"),question)
-    if direct:
-        s["answer"]=direct
-    if not s.get("answer"):
-        s["answer"]="Model unavailable. Relevant source excerpts follow.\n\n"+s["review"][:800]
-    if s.get("model") and not s.get("prediction") and s.get("gap"):
-        s["prediction"]=infer(s, "What is a plausible measurable prediction for the following research question? "+s["gap"]+" Write one concise sentence.")
-    s["logs"].append("Reviewed source passages and identified a candidate gap.")
+        s["prediction"]=s["hypothesis"]
+        s["test"]=s["method"]
+    s["research_gap"]=s["gap"]+"\n\n"+validate_gap(s,s["gap"])
+    if not draft:
+        s["logs"].append("Model plan unavailable. Using source excerpts and explicitly requested variables only.")
     return s
 
 
@@ -182,10 +183,6 @@ def is_followup(s, question, file_id):
     if not s or not s.get("answer") or s.get("file_id")!=file_id or not question:
         return False
     if question==s["question"] or len(question)>300:
-        return False
-    if s.get("kind")=="Solar geometry simulation" and re.search(r"(tilt|latitude).*\d",question,re.I):
-        return False
-    if s.get("kind")=="Classification benchmark" and re.search(r"(noise|sigma).*\d",question,re.I):
         return False
     if file_id:
         return not question.lower().startswith("search:") and not re.search(r"\b(predict|fit|retest|rerun|regress)\b",question,re.I)

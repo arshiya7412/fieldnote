@@ -3,6 +3,7 @@ from pathlib import Path
 from base64 import b64encode
 from html import escape
 import streamlit as st
+from model import gemini_key
 from agents import pipeline, ask, respond, is_followup
 from inputs import TYPES, read_file
 from report import extract, report
@@ -92,7 +93,7 @@ with st.container(key="composer",gap=None):
             if st.button("Read PDF" if attached.name.lower().endswith(".pdf") else "Preview",icon=":material/description:",type="tertiary"):
                 reader(attached)
             st.button("Remove",icon=":material/close:",type="tertiary",on_click=clear_attachment)
-        st.caption("Included in analysis · "+("Configured model API receives excerpts" if os.getenv("LLM_MODEL") else "Local file analysis"))
+        st.caption("Included in analysis · "+("Configured model API receives excerpts" if gemini_key() or os.getenv("LLM_MODEL") else "Local file analysis"))
 if run:
     question=topic.strip()
     fid=attached.file_id if attached else None
@@ -107,20 +108,25 @@ if run:
                 s["report"]=report(s)
         st.rerun()
     else:
-        if s and not attached and any(c.isdigit() for c in question):
-            if s.get("kind")=="Solar geometry simulation" and any(w in question.lower() for w in ("latitude","tilt")):
-                question="Solar panel tilt experiment. "+question
-            if s.get("kind")=="Classification benchmark" and any(w in question.lower() for w in ("noise","sigma")):
-                question="Handwritten digit recognition. "+question
         state=dict(question=question,topic=question[:115] or "File analysis",logs=[],
                    scores=ss.setdefault("scores",{}),file_id=fid,papers=[])
         if attached:
             state.update(name=attached.name,data=attached.getvalue())
         ss.reset_prompt=True
+        previous=ss.get("study")
         ss.study=state
         with st.spinner("Reading the evidence and running the analysis…"):
             try:
-                pipeline.invoke(state)
+                from time import monotonic
+                from agents import choose_model
+                if (previous and previous.get("file_id")==fid and previous.get("question")==question
+                    and previous.get("result") and previous.get("model")==choose_model()
+                    and monotonic()-previous.get("finished",-10000)<300):
+                    state=ss.study=previous
+                    state["logs"].append("Reused this session's completed run (5 min cache).")
+                else:
+                    pipeline.invoke(state)
+                    state["finished"]=monotonic()
                 if not state.get("chat"):
                     state["report"]=report(state)
             except Exception as error:
@@ -152,8 +158,6 @@ else:
         if s.get("answer"):
             st.text(s["answer"])
             st.caption(f"Model: {s['model'] or 'offline'} · Check interpretations against sources.")
-        if s.get("kind")=="Evidence comparison":
-            st.caption("The Docker experiment measures text coverage. The proposed scientific study still needs independent data.")
         for label,key in [("Candidate research gap","research_gap"),("Proposed hypothesis","prediction"),
                           ("How to test it","test"),("Experiment question","gap"),("Tested prediction","hypothesis"),
                           ("Method","method")]:

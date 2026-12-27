@@ -135,7 +135,7 @@ if not s:
             st.button(idea,on_click=set_topic,args=(idea,))
     with st.container(horizontal=True,vertical_alignment="center",key="sample"):
         st.html('<div class="sample"><div class="label">SAMPLE REPORT</div><strong>Machine learning</strong><small>Classification benchmark</small></div>')
-        st.download_button("Download PDF",(root/"sample.pdf").read_bytes(),"sample.pdf","application/pdf",icon=":material/download:")
+        st.download_button("Download PDF",(root/"Fieldnote-Research-Report.pdf").read_bytes(),"Fieldnote-Research-Report.pdf","application/pdf",icon=":material/download:")
 else:
     with st.container(horizontal=True,vertical_alignment="center"):
         st.button("New study",on_click=set_topic,args=("",),icon=":material/add:")

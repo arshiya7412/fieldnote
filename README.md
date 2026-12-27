@@ -16,7 +16,7 @@ docker build -t discovery-lab .
 .\.venv\Scripts\python.exe -m streamlit run app.py --server.address 127.0.0.1 --server.port 8502
 ```
 
-Open http://127.0.0.1:8502. The first run can take a few minutes on CPU. Run smoke.py with the same Python interpreter to exercise live sources, the Streamlit form, follow-ups, error recovery, CSV prediction and PDF-only input. This regenerates sample.pdf.
+Open http://127.0.0.1:8502. The first run can take a few minutes on CPU. Run smoke.py with the same Python interpreter to exercise live sources, the Streamlit form, follow-ups, error recovery, CSV prediction and PDF-only input. This regenerates Fieldnote-Research-Report.pdf.
 
 ## Try it
 

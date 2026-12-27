@@ -119,10 +119,19 @@ train,test=ix[360:],ix[:360]
 centers=np.array([X[train][y[train]==i].mean(0) for i in range(10)])
 clean=X[test]
 noisy=np.clip(clean+rng.normal(0,{sigma!r},clean.shape),0,16)
+predictions=[]
 def accuracy(a):
     pred=((a[:,None]-centers)**2).sum(2).argmin(1)
+    predictions.append(pred)
     return 100*(1-mae(pred.astype(int)-y[test].astype(int) != 0))
 values=[accuracy(clean),accuracy(noisy)]
+truth=y[test]
+ok,changed=[v==truth for v in predictions]
+extra=[int((ok & ~changed).sum()),int((~ok & changed).sum())]
+for digit in range(10):
+    mask=truth==digit
+    extra.extend([int(mask.sum()),int(ok[mask].sum()),int(changed[mask].sum())])
+    extra.extend(clean[np.flatnonzero(mask)[0]].tolist())
 """
 
 
@@ -241,6 +250,10 @@ def execute(s):
             x,y=values[:2]
             a,b=s["labels"]
             s["graph"]=graph
+            s["measurements"]=[x,y]
+            if s["kind"]=="Classification benchmark":
+                s["switches"]=values[2:4]
+                s['digit_rows']=[values[i:i+67] for i in range(4,len(values),67)]
             s["result"]=f"{s['metric']} — {a}: {x:.4g}, {b}: {y:.4g}."
             if len(values)==4:
                 diff=(y-x)*s["direction"]

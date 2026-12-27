@@ -31,7 +31,7 @@ if __name__=="__main__":
     sections,pdf=state["report"]
     text,images=extract(pdf)
     assert images and "Experimental Results" in text and "References" in text
-    Path("sample.pdf").write_bytes(pdf)
+    Path("Fieldnote-Research-Report.pdf").write_bytes(pdf)
     s=submit(app,"What exactly was measured?")
     assert s["history"] and s["result"]==state["result"]
     print("Follow-up:",s["history"][-1],flush=True)
@@ -45,10 +45,10 @@ if __name__=="__main__":
     table=run("Predict score from hours",name="test.csv",data=df.to_csv(index=False).encode())
     assert table["kind"]=="Held-out regression" and "Linear model: 0" in table["result"]
     next(b for b in app.button if b.label=="New study").click().run()
-    app.get("file_uploader")[0].upload("sample.pdf",pdf,"application/pdf").run()
+    app.get("file_uploader")[0].upload("Fieldnote-Research-Report.pdf",pdf,"application/pdf").run()
     document=submit(app,"")
     print(document["logs"], document.get("result"),document.get("prediction"),flush=True)
-    assert document["papers"][0]["title"].startswith("sample.pdf")
+    assert document["papers"][0]["title"].startswith("Fieldnote-Research-Report.pdf")
     assert document.get("report") and document.get("result")!=state["result"]
     print("PASS")
 

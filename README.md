@@ -51,3 +51,15 @@ Reports use A4 pages, readable typography, numbered references and figures from 
 Run python smoke.py to check Gemini request formatting with a mocked response, quota handling, equation provenance, source quotation checks, PDF extraction and real Docker regression and retry behavior. A live Gemini test requires a working key and quota. Mocked responses do not establish live API access.
 
 Iris-Prediction.pdf records a real regression on the public Iris dataset. The baseline MAE was 0.7724 cm and linear regression MAE was 0.1604 cm on 30 held-out rows. It is a dataset-specific test and makes no claim of research novelty.
+
+## Automatic data and result checks
+
+PDF extraction searches up to 60 pages for numeric tables and selects one table using request terms and explicit source-column references. It does not combine incompatible tables. Raw cell strings, page/table identifiers, table bounds, rejected cells and scan coverage are retained in the audit. Multiline cells are expanded only when column lengths align. Ambiguous decimals, OCR letters substituted for digits and adjacent integers are not silently corrected.
+
+Units are recognized only from an explicit supported header symbol. This is a limited unit registry, not dimensional inference from prose. Ambiguous prefixes remain unverified and no conversion is applied. Paired differences between unknown or different unit scales are withheld. Regression on an unknown scale is labelled in source units with the uncertainty disclosed.
+
+For regression tables with up to 100 usable rows, the executor automatically adds leave-one-out baseline, linear and exploratory quadratic validation. Quadratic fitting is a sensitivity check, not an automatically established physical law. A separate host implementation uses matrix least squares to reproduce the Docker outputs. If values disagree, results are withheld. Paired, ordered-forecast and arithmetic-model results also receive independent calculations.
+
+Generated source reviews containing unsupported number tokens are withheld. This check cannot establish that every scientific interpretation is correct. For tables, numerical narrative, units, exclusion counts, audit tables and result claims are built from the validated data, not written by the model. The report stage automatically includes the audit and validation sections.
+
+Scanned or complex PDFs can still be unreadable. Missing tables, unsupported unit glyphs, insufficient observations and uncertain research novelty must be flagged instead of treated as validated. There is no guarantee of error-free extraction for every PDF.

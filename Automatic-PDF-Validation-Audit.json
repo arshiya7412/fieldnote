@@ -1,0 +1,237 @@
+{
+  "question": "Assess the original viscosity values from {5) versus temperature. Use the extracted table to formulate and test a prediction, and report source and unit checks.",
+  "seconds": 41.69,
+  "model": "openai/gpt-oss-120b",
+  "logs": [
+    "Language model: openai/gpt-oss-120b",
+    "PDF table extracted: page 5, table 1, 13 rows. Ambiguous cells excluded from numerical tests.",
+    "MiniLM semantic retrieval \u00b7 51 passages",
+    "Selected 5 of 50 passages",
+    "Data audit: 13 rows; 4 numeric column units unverified.",
+    "MiniLM semantic retrieval \u00b7 61 passages",
+    "Gap audit: 60 items ranked, 3 reviewed, exact quote matched [2].",
+    "Experiment: Held-out regression",
+    "Attempt 1 \u00b7 numpy \u00b7 reward +1"
+  ],
+  "data_audit": {
+    "rows": 13,
+    "page": 5,
+    "table": 1,
+    "units": {
+      "Temp.oC": {
+        "status": "unverified",
+        "symbol": "source units (unverified)",
+        "dimension": null,
+        "evidence": "Temp.oC"
+      },
+      "Density p, kg/m3": {
+        "status": "literal header verified",
+        "symbol": "kg/m\u00b3",
+        "dimension": "density",
+        "evidence": "Density p, kg/m3"
+      },
+      "Viscosity p\" p,Pa s from {5)": {
+        "status": "unverified",
+        "symbol": "source units (unverified)",
+        "dimension": null,
+        "evidence": "Viscosity p\" p,Pa s from {5)"
+      },
+      "Viscosity p\" p,Pa s": {
+        "status": "unverified",
+        "symbol": "source units (unverified)",
+        "dimension": null,
+        "evidence": "Viscosity p\" p,Pa s"
+      },
+      "Kinematic viscosity v, mm2/s": {
+        "status": "literal header verified",
+        "symbol": "mm\u00b2/s",
+        "dimension": "kinematic viscosity",
+        "evidence": "Kinematic viscosity v, mm2/s"
+      },
+      "Uncertainty /:i\"": {
+        "status": "unverified",
+        "symbol": "source units (unverified)",
+        "dimension": null,
+        "evidence": "Uncertainty /:i\""
+      },
+      "Relative uncertainty /:ip,/p, or /:iv/v, %": {
+        "status": "literal header verified",
+        "symbol": "%",
+        "dimension": "ratio",
+        "evidence": "Relative uncertainty /:ip,/p, or /:iv/v, %"
+      }
+    },
+    "scan": "Scanned 9 of 9 PDF pages for numeric tables.",
+    "rejected": [
+      {
+        "row": 9,
+        "column": "Viscosity p\" p,Pa s from {5)",
+        "raw": "547,1"
+      },
+      {
+        "row": 13,
+        "column": "Viscosity p\" p,Pa s",
+        "raw": "40.')"
+      },
+      {
+        "row": 1,
+        "column": "Uncertainty /:i\"",
+        "raw": ". 0.008"
+      }
+    ]
+  },
+  "raw_cells": {
+    "Temp.oC": [
+      "10",
+      "15",
+      "20",
+      "25",
+      "30",
+      "35",
+      "40",
+      "45",
+      "50",
+      "55",
+      "60",
+      "65",
+      "70"
+    ],
+    "Density p, kg/m3": [
+      "999. 7281",
+      "999. 1286",
+      "998.2336",
+      "997.0751",
+      "995.6783",
+      "994. 0635",
+      "992.2473",
+      "990. 24",
+      "988.07",
+      "985.73",
+      "983.24",
+      "980.59",
+      "977.81"
+    ],
+    "Viscosity p\" p,Pa s from {5)": [
+      "1306.9",
+      "1138.2",
+      "1002. 0",
+      "890.3",
+      "797.5",
+      "719.5",
+      "653.5",
+      "596.3",
+      "547,1",
+      "504. 2",
+      "466.6",
+      "433.4",
+      "403.9"
+    ],
+    "Viscosity p\" p,Pa s": [
+      "1307",
+      "1138",
+      "1002",
+      "889",
+      "796",
+      "718",
+      "652",
+      "595",
+      "547",
+      "504",
+      "467",
+      "434",
+      "40.')"
+    ],
+    "Kinematic viscosity v, mm2/s": [
+      "1. 307",
+      "1. 139",
+      "1.003",
+      "0.892",
+      "0.800",
+      "0.723",
+      "0.658",
+      "0.601",
+      "0.553",
+      "0.511",
+      "0.475",
+      "0.443",
+      "0.414"
+    ],
+    "Uncertainty /:i\"": [
+      ". 0.008",
+      "0.0015",
+      "0.0022",
+      "0.0031",
+      "0.0039",
+      "0.0047",
+      "0.0058",
+      "0.0064",
+      "0.0071",
+      "0.0078",
+      "0.0085",
+      "0.0092",
+      "0.0098"
+    ],
+    "Relative uncertainty /:ip,/p, or /:iv/v, %": [
+      "0.06",
+      "0.13",
+      "0.22",
+      "0.35",
+      "0.49",
+      "0.65",
+      "0.89",
+      "1. 08",
+      "1. 30",
+      "1. 55",
+      "1. 82",
+      "2. 12",
+      "2. 42"
+    ],
+    "Deviation from [5) % -0.02 -0.03 -0.01 -0.10 +0.18 +0.15 +0.15 r +0.16 +0.11 +0.03 -0.09 -0.17 -0.26": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ]
+  },
+  "table_bbox": [
+    72.59439849853516,
+    70.40777206420898,
+    552.1416931152344,
+    262.46434020996094
+  ],
+  "measurements": [
+    317.0,
+    45.28611111111118
+  ],
+  "cross_validation": [
+    258.44393939393944,
+    77.1243140511054,
+    20.8625806791178
+  ],
+  "selected_columns": [
+    "Temp.oC",
+    "Viscosity p\" p,Pa s from {5)"
+  ],
+  "sections": {
+    "Abstract": "On withheld rows, linear model had a mean absolute error of 45.29, compared with 317 for the training mean baseline. The error fell by 85.7%.",
+    "Literature Review": "The upload contains 13 extracted rows. The experiment uses only the stated columns and complete numeric pairs. Published table data may be aggregated or correlated; the analysis does not treat these rows as newly collected measurements.",
+    "Research gap and evidence check": "Does the relationship between Temp.oC and Viscosity p\" p,Pa s from {5) generalize to unseen rows in Water-Viscosity-Research.pdf?\n\nThis is a source-table reanalysis question. The evidence check does not establish a new literature gap. Reproducing an existing relationship is reported as model validation.",
+    "Hypothesis": "Using Temp.oC predicts Viscosity p\" p,Pa s from {5) with lower mean absolute error than the training mean.",
+    "Methodology": "Use 12 complete rows from the first 10,000. Shuffle with seed 42. Fit a line on 10 rows and compare absolute errors on 2 withheld rows. A random split assumes independent rows. Also run leave-one-out validation and an exploratory quadratic comparison on all usable rows. Data extracted from PDF page 5, table 1. Excluded 1 rows with missing or ambiguous selected values.",
+    "Experimental Results": "Mean absolute error \u00b7 source units (unverified) \u2014 Training mean: 317, Linear model: 45.29.",
+    "Conclusion": "The observed direction matched the prediction. This split measures prediction only. Check for leakage, time dependence and confounding before generalizing. Published table rows may be evaluated or aggregated values. This is reanalysis of the table, not a new measurement campaign. A single small holdout split is unstable.",
+    "References": "[1] Water-Viscosity-Research.pdf \u00b7 p. 9\n\nUser material  \n\n[2] Water-Viscosity-Research.pdf \u00b7 p. 9\n\nUser material  \n\n[3] Water-Viscosity-Research.pdf \u00b7 p. 9\n\nUser material  \n\n[4] Water-Viscosity-Research.pdf \u00b7 p. 9\n\nUser material  \n\n[5] Water-Viscosity-Research.pdf \u00b7 p. 9\n\nUser material  ",
+    "Units and extraction checks": "Temp.oC: source units (unverified). Status: unverified.\n\nViscosity p\" p,Pa s from {5): source units (unverified). Status: unverified.\n\nNo scale conversion was applied. Values and error metrics remain in the extracted source scale. Confirm ambiguous unit glyphs against the original page.",
+    "Cross-validation": "Leave-one-out validation predicted each usable row from all other rows. MAE was 258.444 for the training-mean baseline, 77.1243 for linear regression and 20.8626 for quadratic regression, in source units (unverified). The quadratic comparison is exploratory. It does not prove the physical model is quadratic.",
+    "Numerical validation": "Docker values agreed with an independent host calculation using a matrix least-squares solver. Deterministic seed 42 and the same extracted observations were used."
+  }
+}

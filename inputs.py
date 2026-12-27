@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 import pymupdf
 from model import vectors
+from validation import number
 
 TYPES = ["pdf","txt","md","csv","tsv","json","docx","xlsx","py","log","png","jpg","jpeg"]
 
@@ -31,21 +32,28 @@ def numeric_table(rows, page_number, table_number):
             expanded.append([c[0] if c else "" for c in cells])
     frame=pd.DataFrame(expanded,columns=headers)
     numeric=[]
+    rejected=[]
+    tokens={}
     for col in frame:
-        cleaned=frame[col].str.replace(r"(?<=\d)\s+(?=[\d.])|(?<=\.)\s+(?=\d)","",regex=True)
-        valid=cleaned.str.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
-        vals=pd.to_numeric(cleaned.where(valid),errors="coerce")
+        raw=frame[col].tolist()
+        tokens[col]=raw
+        vals=frame[col].map(number)
         if vals.count()>=10 and vals.count()/len(vals)>=.8:
-            frame[col]=vals
+            frame[col]=vals.astype(float)
             numeric.append(col)
+            rejected.extend(dict(row=i+1,column=col,raw=str(value))
+                            for i,value in enumerate(raw) if number(value) is None)
+    # Retain only aligned numeric columns in the experimental frame. Raw cells stay in metadata.
+    frame=frame[numeric]
     if len(numeric)<2:
         return None
     frame.attrs.update(pdf_page=page_number,pdf_table=table_number,
-                       extraction="Merged PDF lines expanded; ambiguous numeric cells remain missing.")
+                       extraction="Merged PDF lines expanded; ambiguous numeric cells remain missing.",
+                       raw_cells=tokens,rejected=rejected)
     return frame
 
 
-def read_file(name, data):
+def read_file(name, data, query=""):
     ext = Path(name).suffix.lower()[1:]
     if len(data)>20*1024*1024:
         raise ValueError("Choose a file up to 20 MB.")
@@ -53,20 +61,33 @@ def read_file(name, data):
         with pymupdf.open(stream=data,filetype="pdf") as doc:
             pages = [(f"p. {p.number+1}", p.get_text()) for p in doc]
             frame = None
+            candidates=[]
             # Accept only tabular data with enough independent numeric columns.
-            for page in list(range(min(len(doc),12))):
+            scan=min(len(doc),60)
+            for page in range(scan):
                 try:
                     for table_number,grid in enumerate(doc[page].find_tables().tables,1):
                         rows=grid.extract()
                         candidate=numeric_table(rows,page+1,table_number)
                         if candidate is not None:
-                            frame=candidate
-                            pages.insert(0,(f"p. {page+1} table",candidate.head().to_string()))
-                            break
-                    if frame is not None:
-                        break
+                            candidate.attrs["bbox"]=list(grid.bbox)
+                            candidate.attrs["scan"]=f"Scanned {scan} of {len(doc)} PDF pages for numeric tables."
+                            candidates.append(candidate)
                 except (RuntimeError,ValueError,TypeError,AttributeError):
                     continue
+            if candidates:
+                words=set(re.findall(r"\w{3,}",query.lower()))
+                def score(df):
+                    labels=" ".join(df.columns).lower()
+                    overlap=sum(w in labels for w in words)
+                    # A source-column reference is more specific than broad subject words.
+                    requested=re.findall(r"from\s*[\[{](\d+)[\]})]",query.lower())
+                    reference=sum(bool(re.search(r"from\s*[\[{]"+re.escape(n)+r"[\]})]",labels)) for n in requested)
+                    return (reference,overlap,min(len(df),100))
+                candidates.sort(key=score,reverse=True)
+                frame=candidates[0]
+                frame.attrs["candidate_tables"]=len(candidates)
+                pages.insert(0,(f"p. {frame.attrs['pdf_page']} table",frame.head().to_string()))
         return pages,frame
     if ext in ("xlsx","docx"):
         with zipfile.ZipFile(io.BytesIO(data)) as z:

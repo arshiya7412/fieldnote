@@ -125,7 +125,7 @@ def references(papers,dataset):
 def report(s):
     papers=s.get("papers",[])
     kind=s.get("kind","Research proposal")
-    title=s["topic"]
+    title=s.get("report_title",s["topic"])
     intro=s.get("answer","")
     measured=bool(s.get("result"))
     gap=s.get("research_gap","")

@@ -4,6 +4,7 @@ import re
 import numpy as np
 
 from sandbox import sandbox
+from validation import verify_results, unit
 
 HEADER = """import base64, io, json
 import numpy as np
@@ -29,6 +30,7 @@ def series_test(s,frame,col):
     rows=frame[col].dropna().astype(float).tolist()
     if len(rows)<12:
         return False
+    s["series_column"]=col
     n=max(3,len(rows)//5)
     s.update(kind="Ordered forecast",gap=f"Does a trend in {col} persist into the last {n} observations?",
              hypothesis=f"A linear time trend predicts future {col} more accurately than repeating the last training value.",
@@ -46,6 +48,11 @@ values=[mae(test-train[-1]),mae(test-pred)]
 
 
 def paired_test(s,rows,x,y):
+    ux,uy=unit(x),unit(y)
+    if ux["status"]=="unverified" or uy["status"]=="unverified" or ux["symbol"]!=uy["symbol"]:
+        s["limit"]="Paired difference withheld because the two column units are unknown or differ. Supply explicit matching units."
+        return False
+    s["selected"]=[x,y]
     s.update(kind="Paired observations",gap=f"Across matched rows in {s['name']}, is {y} greater than {x}?",
              hypothesis=f"The mean within-row difference ({y} minus {x}) is positive.",
              method=f"Use {len(rows)} complete pairs. Bootstrap the paired mean difference with 2,000 resamples and seed 42.",
@@ -78,18 +85,21 @@ def table_test(s, frame):
     x = next(c for c in mentioned+names if c!=y)
     if s.get("selected"):
         x,y=names
+    s["selected"]=[x,y]
     rows = df[[x,y]].dropna().to_numpy(dtype=float)
     if len(rows)<10:
         return False
     if not re.search("predict|fit|regress",q) and (
             ("before" in str(x).lower() and "after" in str(y).lower()) or re.search(r"paired|before and after|pre.post",q)):
         return paired_test(s,rows,x,y)
+    outcome=unit(y)
+    s["outcome_unit"]=outcome["symbol"]
     n = max(2,len(rows)//5)
     s.update(kind="Held-out regression",hypothesis=f"Using {x} predicts {y} with lower mean absolute error than the training mean.",
              gap=f"Does the relationship between {x} and {y} generalize to unseen rows in {s['name']}?",
              method=f"Use {len(rows)} complete rows from the first 10,000. Shuffle with seed 42. Fit a line on {len(rows)-n} rows and compare absolute errors on {n} withheld rows. A random split assumes independent rows.",
              limit="This split measures prediction only. Check for leakage, time dependence and confounding before generalizing.",
-             labels=["Training mean","Linear model"],metric="Mean absolute error",direction=-1)
+             labels=["Training mean","Linear model"],metric=f"Mean absolute error · {outcome['symbol']}",direction=-1)
     s["body"] = f"""rows = np.asarray({rows.tolist()!r},dtype=float)
 rng.shuffle(rows)
 train, test = rows[:-{n}], rows[-{n}:]
@@ -99,6 +109,20 @@ slope = np.dot(x-x.mean(),y-y.mean()) / np.sum((x-x.mean())**2)
 pred = y.mean()+slope*(test[:,0]-x.mean())
 values = [mae(test[:,1]-y.mean()),mae(test[:,1]-pred)]
 """
+    if len(rows)<=100:
+        s["body"]+="""
+err=[[],[],[]]
+for i in range(len(rows)):
+    mask=np.arange(len(rows))!=i
+    xx,yy=rows[mask].T
+    tx,ty=rows[i]
+    err[0].append(abs(ty-yy.mean()))
+    for degree in (1,2):
+        prediction=np.polyval(np.polyfit(xx,yy,degree),tx)
+        err[degree].append(abs(ty-prediction))
+extra=[float(np.mean(e)) for e in err]
+"""
+        s["method"]+=" Also run leave-one-out validation and an exploratory quadratic comparison on all usable rows."
     if frame.attrs.get("pdf_page"):
         s["method"]+=f" Data extracted from PDF page {frame.attrs['pdf_page']}, table {frame.attrs['pdf_table']}. Excluded {len(frame)-len(rows)} rows with missing or ambiguous selected values."
         s["limit"]+=" Published table rows may be evaluated or aggregated values. This is reanalysis of the table, not a new measurement campaign. A single small holdout split is unstable."
@@ -130,6 +154,7 @@ def execute(s):
         s["code"]=generate(s,arm)
         try:
             values,graph=sandbox(s["code"])
+            verify_results(s,values)
             reward=1
         except (OSError,TimeoutError) as e:
             s["logs"].append("Docker unavailable: "+str(e))
@@ -145,6 +170,8 @@ def execute(s):
             a,b=s["labels"]
             s["graph"]=graph
             s["measurements"]=[x,y]
+            if s["kind"]=="Held-out regression" and len(values)==5:
+                s["cross_validation"]=values[2:]
             s["result"]=f"{s['metric']} — {a}: {x:.4g}, {b}: {y:.4g}."
             if len(values)==4:
                 diff=(y-x)*s["direction"]
@@ -215,6 +242,8 @@ def formula_test(s, draft):
     for node in ast.walk(root):
         if isinstance(node,ast.Name):
             node.id="x"
+    s["checked_expression"]=ast.unparse(root)
+    s["checked_inputs"]=[low,high]
     s["body"]=f"x=np.array([{low!r},{high!r}],dtype=float)\nvalues={ast.unparse(root)}\n"
     return True
 

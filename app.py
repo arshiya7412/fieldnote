@@ -120,6 +120,7 @@ if run:
                 from time import monotonic
                 from agents import choose_model
                 if (previous and previous.get("file_id")==fid and previous.get("question")==question
+                    and previous.get("validation_version")==2
                     and previous.get("result") and previous.get("model")==choose_model()
                     and monotonic()-previous.get("finished",-10000)<300):
                     state=ss.study=previous

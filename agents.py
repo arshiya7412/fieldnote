@@ -7,6 +7,7 @@ from model import groq_model,use_groq,gemini_key,gemini_model,ask, clean_answer,
 from literature import review, tokens
 from experiments import execute, plan
 from inputs import passages, read_file
+from validation import attach_audit, finish, grounded_text
 
 STOP = set("""the for with and from this that are was were which can using more than model their have
 these they results research about study paper how what why explain tell please does into show some
@@ -38,7 +39,9 @@ def collect(s):
     s["logs"].append("Language model: "+str(s["model"] or "offline excerpts"))
     is_long=len(q)>300 or "\n" in q
     if s.get("data") is not None:
-        pages,s["frame"]=read_file(s["name"],s.pop("data"))
+        import hashlib
+        s["input_sha256"]=hashlib.sha256(s["data"]).hexdigest()
+        pages,s["frame"]=read_file(s["name"],s.pop("data"),q)
         if s["frame"] is not None and s["frame"].attrs.get("pdf_page"):
             attrs=s["frame"].attrs
             s["logs"].append(f"PDF table extracted: page {attrs['pdf_page']}, table {attrs['pdf_table']}, {len(s['frame'])} rows. Ambiguous cells excluded from numerical tests.")
@@ -140,6 +143,7 @@ def hypothesize(s):
     if s.get("chat"):
         s["answer"]=infer(s,q) or "Enter a topic or attach a document."
         return s
+    attach_audit(s)
     source=excerpts(s)
     frame=s.get("frame")
     if frame is not None:
@@ -172,7 +176,12 @@ Keep fields under 30 words. No fabricated results.""",fields) or {}
     if frame is not None:
         # Do not let generated prose invent fit statistics, units or uncertainty.
         s["review"]=f"The uploaded material contains {len(frame)} extracted rows. The numerical test uses only complete values in the selected columns. Source passages are listed separately; claims of novelty require the evidence check below."
+    elif not grounded_text(s["review"],s["papers"]):
+        s["review"]="Model review contained unsupported numbers and was withheld. Source excerpts follow.\n\n"+"\n\n".join(f"[{i}] {p['abstract'][:350]}" for i,p in enumerate(s["papers"],1))
+        s["logs"].append("Unsupported numeric claims removed from source review.")
     s["answer"]=numeric_answer(frame,q) or draft.get("answer") or s["review"][:650]
+    if frame is None and not grounded_text(s["answer"],s["papers"]):
+        s["answer"]="The model explanation included numbers absent from the supplied evidence. Refer to the source excerpts and the proposed study below."
     s["test"]=draft.get("test","")
     if not plan(s,draft):
         s["gap"]=draft.get("gap","No supported research question could be established.")
@@ -249,4 +258,4 @@ def respond(s,question):
     return reply
 
 
-pipeline=RunnableLambda(collect) | RunnableLambda(hypothesize) | RunnableLambda(execute)
+pipeline=RunnableLambda(collect) | RunnableLambda(hypothesize) | RunnableLambda(execute) | RunnableLambda(finish)

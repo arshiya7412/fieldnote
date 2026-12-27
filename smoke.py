@@ -14,6 +14,15 @@ def state():
 
 def run():
     from inputs import numeric_table
+    from validation import number, unit, grounded_text, verify_results, finish
+    assert number("1 2") is None and number("547,1") is None
+    assert number("1. 250")==1.25 and number("1e-3")==.001
+    assert unit("Viscosity (µPa·s)")["symbol"]=="µPa·s"
+    assert unit("Viscosity p,Pa s")["status"]=="unverified"
+    assert unit("Viscosity (10^-3 Pa s)")["status"]=="unverified"
+    assert unit("Concentration (mg/L)")["status"]=="unverified"
+    assert unit("Mass (kg)")["symbol"]!=unit("Mass (mg)")["symbol"]
+    assert not grounded_text("Accuracy was 99.87%",[{"abstract":"No accuracy reported."}])
     merged=numeric_table([["Temperature", "Viscosity"],
         ["\n".join(str(i) for i in range(13)), "\n".join("547,1" if i==5 else str(i+.5) for i in range(13))]],5,1)
     assert len(merged)==13 and pd.isna(merged.loc[5,"Viscosity"])
@@ -50,6 +59,15 @@ def run():
         execute(s)
     assert s["result"] and s["scores"]["numpy"][0]==-1
     assert s["measurements"][1]<1e-10
+    assert len(s["cross_validation"])==3
+    try:
+        verify_results(s,[0,999,0,0,0])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Tampered numerical result accepted")
+    finish(s)
+    assert "Numerical validation" in s["additional_sections"]
     sections,pdf=report(s)
     text,images=extract(pdf)
     assert images and "Experimental Results" in text
@@ -58,6 +76,9 @@ def run():
     assert plan(s,{})
     execute(s)
     assert s["measurements"]==[2,32]
+    s=state()
+    s.update(frame=pd.DataFrame({"before (kg)":range(10),"after (mg)":range(10)}))
+    assert not plan(s,{"analysis":"paired","x":"before (kg)","y":"after (mg)"})
     s=state()
     s["question"]="Cooling response"
     assert not plan(s,dict(formula="2*x**2",low="1",high="4",direction="higher"))

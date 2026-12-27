@@ -26,7 +26,7 @@ def groq_key():
 
 
 def groq_model():
-    return setting("GROQ_MODEL", "llama-3.3-70b-versatile")
+    return setting("GROQ_MODEL", "openai/gpt-oss-120b")
 
 
 def use_groq():

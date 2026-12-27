@@ -167,9 +167,9 @@ def report(s):
     if refs:
         if len(refs)>550:
             body.extend(chapter("Sources   /   Bibliography","References"))
+            body.extend(references(papers,s.get("dataset")))
         else:
-            body.append(heading("References"))
-        body.extend(references(papers,s.get("dataset")))
+            body.append(KeepTogether([heading("References"),*references(papers,s.get("dataset"))]))
         if any(p["link"] for p in papers):
             body.append(para("Publication status follows source metadata. PubMed indexing alone cannot confirm peer review.",10.8,16,SERIF,MUTED))
     buf=BytesIO()

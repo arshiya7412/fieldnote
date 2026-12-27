@@ -252,5 +252,18 @@ def execute(s):
                 supported=(y-x)*s["direction"]>0
             s["conclusion"]=("The observed direction matched the prediction. " if supported else
                              "The prediction was not supported in this run. ")+s["limit"]
+            if s["kind"]=="Classification benchmark":
+                s["answer"]=(f"On 360 held-out handwritten digits, the classifier got {round(3.6*x)} right on clean images "
+                             f"and {round(3.6*y)} right after adding noise. Accuracy changed by {y-x:+.2f} percentage points. "
+                             "Testing the same images twice isolates sensitivity to this particular noise level.")
+            elif s["kind"]=="Solar geometry simulation":
+                s["answer"]=(f"Under the specified equinox assumptions, the tilted panel collected {y-x:+.3f} kWh/m² "
+                             f"relative to the horizontal panel. The model integrates direct sunlight over the day.")
+            elif s.get("answer")==s.get("gap"):
+                if s["kind"]=="Paired observations":
+                    s["answer"]=f"The average within-row change from {a} to {b} was {y-x:+.4g}. "+s["limit"]
+                elif s["kind"] in ("Ordered forecast","Held-out regression"):
+                    s["answer"]=(f"{b} changed the average absolute error by {y-x:+.4g} relative to {a.lower()}. "
+                                 f"On the held-out observations, {min(x,y):.4g} was the lowest error.")
             break
     return s

@@ -48,12 +48,14 @@ def report(s):
     styles["Title"].fontName="Times-Bold"
     styles["Title"].fontSize=23
     styles["Title"].leading=26
+    styles["Normal"].fontSize=9
+    styles["Normal"].leading=11
     body = [Paragraph(escape(s["topic"]),styles["Title"])]
     for name,value in sections.items():
         if name=="Experiment" and "graph" in s:
             body.append(CondPageBreak(390))
         body.append(Paragraph(name,styles["Heading2"]))
-        body.append(Paragraph(escape(value).replace("\n","<br/>"),styles["BodyText"]))
+        body.append(Paragraph(escape(value).replace("\n","<br/>"),styles["Normal" if name=="References" else "BodyText"]))
         if name=="Experimental Results" and "graph" in s:
             body.append(Image(BytesIO(s["graph"]),350,160))
     def footer(canvas,doc):
@@ -64,4 +66,3 @@ def report(s):
     SimpleDocTemplate(buf,title=s["topic"],topMargin=42,bottomMargin=50,
                       leftMargin=48,rightMargin=48).build(body,onFirstPage=footer,onLaterPages=footer)
     return sections,buf.getvalue()
-

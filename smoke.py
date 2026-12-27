@@ -13,6 +13,16 @@ def state():
     return dict(question="",topic="test",name="test.csv",logs=[],scores={},papers=[],model="test")
 
 def run():
+    from telemetry import capture, totals, record, stage
+    meter={"model":"test","logs":[]}
+    with capture(meter):
+        record("test","test",{"input_tokens":12,"output_tokens":8,"total_tokens":20})
+    assert totals(meter)["total_tokens"]==20
+    with capture(meter):
+        pass
+    assert totals(meter)["unmetered_calls"]==1
+    stage(lambda s:s)(meter)
+    assert "<lambda>" in meter["timings"]
     from inputs import numeric_table
     from validation import number, unit, grounded_text, verify_results, finish
     assert number("1 2") is None and number("547,1") is None

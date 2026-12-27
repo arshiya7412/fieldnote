@@ -1,0 +1,4 @@
+# Replace this host with your domain. Install Caddy using its official instructions.
+research.example.com {
+    reverse_proxy 127.0.0.1:8502
+}

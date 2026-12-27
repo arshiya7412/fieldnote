@@ -1,0 +1,41 @@
+{
+  "date": "2026-12-27",
+  "test": "Real water-viscosity research PDF",
+  "model": "openai/gpt-oss-120b",
+  "wall_seconds": 52.206,
+  "stages": {
+    "collect": 43.529,
+    "hypothesize": 6.917,
+    "execute": 1.722,
+    "finish": 0.018
+  },
+  "usage": [
+    {
+      "model": "openai/gpt-oss-120b",
+      "input_tokens": 1458,
+      "output_tokens": 1380,
+      "total_tokens": 2838,
+      "provider": "groq",
+      "status": "completed",
+      "seconds": 2.992
+    },
+    {
+      "model": "openai/gpt-oss-120b",
+      "input_tokens": 677,
+      "output_tokens": 386,
+      "total_tokens": 1063,
+      "provider": "groq",
+      "status": "completed",
+      "seconds": 1.768
+    }
+  ],
+  "totals": {
+    "calls": 2,
+    "input_tokens": 2135,
+    "output_tokens": 1766,
+    "total_tokens": 3901,
+    "unmetered_calls": 0
+  },
+  "result": "Mean absolute error \u00b7 source units (unverified) \u2014 Training mean: 317, Linear model: 45.29.",
+  "limitations": "Single local run. Network, cache, PDF parsing and provider load vary. PDF rendering excluded."
+}

@@ -7,6 +7,7 @@ import numpy as np
 import requests
 from dotenv import load_dotenv, dotenv_values
 from pathlib import Path
+from telemetry import record
 
 load_dotenv()
 HOST = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
@@ -52,7 +53,11 @@ def groq(content, fields, image):
                     headers={"Authorization":"Bearer "+groq_key()},json=body,timeout=(5,45))
     if not r.ok:
         raise ValueError(f"Groq HTTP {r.status_code}. Check API key, model permissions and quota.")
-    return r.json()["choices"][0]["message"]["content"].strip()
+    data=r.json()
+    u=data.get("usage",{})
+    record("groq",groq_model(),{"input_tokens":u.get("prompt_tokens"),
+           "output_tokens":u.get("completion_tokens"),"total_tokens":u.get("total_tokens")})
+    return data["choices"][0]["message"]["content"].strip()
 
 
 def gemini_key():
@@ -85,7 +90,11 @@ def gemini(content,fields,image):
         if any(d.get("reason")=="CONSUMER_SUSPENDED" for d in details):
             raise ValueError("Gemini HTTP 403: the API key's Google Cloud project is suspended. Use an active project or resolve its suspension.")
         raise ValueError(f"Gemini HTTP {response.status_code}. Check key, model and quota.")
-    parts=response.json()["candidates"][0]["content"]["parts"]
+    data=response.json()
+    u=data.get("usageMetadata",{})
+    record("gemini",gemini_model(),{"input_tokens":u.get("promptTokenCount"),
+           "output_tokens":u.get("candidatesTokenCount"),"total_tokens":u.get("totalTokenCount")})
+    parts=data["candidates"][0]["content"]["parts"]
     return "".join(p.get("text","") for p in parts if not p.get("thought")).strip()
 
 
@@ -122,6 +131,12 @@ def ask(prompt, image=None, fields=None, model=None):
         r = requests.post(url,json=body,headers=headers,timeout=(5,180))
         r.raise_for_status()
         data = r.json()
+        u=data.get("usage",{})
+        if external:
+            record("openai-compatible",external,{"input_tokens":u.get("prompt_tokens"),"output_tokens":u.get("completion_tokens"),"total_tokens":u.get("total_tokens")})
+        else:
+            a,b=data.get("prompt_eval_count"),data.get("eval_count")
+            record("ollama",model or LOCAL,{"input_tokens":a,"output_tokens":b,"total_tokens":a+b if a is not None and b is not None else None})
         answer = (data["choices"][0] if external else data)["message"]["content"].strip()
     if not answer:
         raise ValueError("Empty model response")

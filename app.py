@@ -7,6 +7,7 @@ from model import cloud_configured
 from agents import pipeline, ask, respond, is_followup
 from inputs import TYPES, read_file
 from report import extract, report
+from telemetry import totals
 
 st.set_page_config(page_title="Fieldnote · Scientific Discovery Agent",layout="wide")
 root = Path(__file__).parent
@@ -185,6 +186,9 @@ else:
     with experiment:
         st.subheader("Agent activity and debugging logs")
         st.code("\n".join(s["logs"]),language=None)
+        if s.get("usage"):
+            st.caption("Provider-reported usage for this study and its follow-ups")
+            st.json(totals(s),expanded=False)
         if "code" in s:
             st.subheader("Python experiment")
             st.code(s["code"],language="python")

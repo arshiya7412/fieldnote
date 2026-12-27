@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fieldnote · Scientific Discovery Agent</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8f8f2;color:#172f28;font:17px/1.7 system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:38px 28px}nav{border-bottom:1px solid #c8d3c7;display:flex;justify-content:space-between;gap:20px;padding-bottom:22px}
+.brand{font:bold 30px Georgia}a{color:#155644}h1{font:normal clamp(48px,7vw,82px)/1.05 Georgia;margin:60px 0 24px;letter-spacing:-3px;max-width:800px}
+h1 em{color:#23694f}.intro{max-width:630px;color:#52645b}.actions{display:flex;gap:16px;flex-wrap:wrap;margin:30px 0}.button{padding:12px 22px;border:1px solid #c2cfbe;border-radius:8px;text-decoration:none}.primary{background:#155644;color:white}
+.note{border-top:1px solid #c8d3c7;padding-top:20px;margin-top:55px;color:#52645b;font-size:14px}.pill{font-size:12px;letter-spacing:1px;color:#52645b}#status{font-size:15px}
+</style>
+</head>
+<body><main>
+<nav><div class="brand">Fieldnote</div><a href="https://github.com/arshiya7412/fieldnote">Source code ↗</a></nav>
+<div class="pill" style="margin-top:32px">AUTONOMOUS MULTIMODAL SCIENTIFIC DISCOVERY AGENT</div>
+<h1>Read the evidence.<br><em>Test the idea.</em></h1>
+<p class="intro">A research workspace that reviews scientific sources, proposes testable questions, runs supported experiments and checks the results before writing a report.</p>
+<div class="actions"><a class="button primary" id="app" hidden>Open research workspace ↗</a><a class="button" href="sample-report.pdf">Read a verified example</a></div>
+<p id="status">The research workspace has not been connected to this project page yet.</p>
+<p class="note">This page is hosted on Netlify. The interactive Streamlit application runs on its own Python and Docker host. API keys belong on that host. This page contains no API key and performs no experiment.</p>
+</main><script src="config.js"></script><script>
+try {
+ const url=new URL(window.FIELDNOTE_APP_URL);
+ if(url.protocol==="https:") {
+  const a=document.getElementById("app");a.href=url.href;a.hidden=false;
+  document.getElementById("status").textContent="The workspace opens on the configured application host.";
+ }
+} catch(e) {}
+</script></body></html>

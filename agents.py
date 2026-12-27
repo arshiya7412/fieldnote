@@ -1,6 +1,7 @@
 import os
 import re
 from collections import Counter
+from telemetry import capture, stage
 import requests
 from langchain_core.runnables import RunnableLambda
 from model import groq_model,use_groq,gemini_key,gemini_model,ask, clean_answer, LOCAL, HOST
@@ -84,7 +85,8 @@ def infer(s,prompt,fields=None):
     if not s["model"]:
         return ""
     try:
-        out=ask(prompt,fields=fields,model=s["model"])
+        with capture(s):
+            out=ask(prompt,fields=fields,model=s["model"])
         if isinstance(out,dict):
             return {k:clean_answer(v,len(s["papers"])) for k,v in out.items()}
         return clean_answer(out,len(s["papers"]))
@@ -258,4 +260,4 @@ def respond(s,question):
     return reply
 
 
-pipeline=RunnableLambda(collect) | RunnableLambda(hypothesize) | RunnableLambda(execute) | RunnableLambda(finish)
+pipeline=RunnableLambda(stage(collect)) | RunnableLambda(stage(hypothesize)) | RunnableLambda(stage(execute)) | RunnableLambda(stage(finish))

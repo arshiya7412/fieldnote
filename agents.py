@@ -39,6 +39,9 @@ def collect(s):
     is_long=len(q)>300 or "\n" in q
     if s.get("data") is not None:
         pages,s["frame"]=read_file(s["name"],s.pop("data"))
+        if s["frame"] is not None and s["frame"].attrs.get("pdf_page"):
+            attrs=s["frame"].attrs
+            s["logs"].append(f"PDF table extracted: page {attrs['pdf_page']}, table {attrs['pdf_table']}, {len(s['frame'])} rows. Ambiguous cells excluded from numerical tests.")
         s["pages"]=pages
         s["papers"]=passages(pages,q,s["logs"])
         for p in s["papers"]:
@@ -139,6 +142,8 @@ def hypothesize(s):
         return s
     source=excerpts(s)
     frame=s.get("frame")
+    if frame is not None:
+        source="Uploaded table summary:\n"+frame.select_dtypes(include="number").describe().to_string()[:2200]+"\n"+source
     if frame is not None and not s.get("query") and re.search(r"\b(predict|forecast|paired|regress)\b",q,re.I):
         frame.columns=[str(c) for c in frame.columns]
         if plan(s,{}):
@@ -164,6 +169,9 @@ Evidence:
 Answer the actual question. In review summarize the strongest evidence with numbered citations. Write gap as a narrow question, never a claim that nobody studied it. Write prediction as a measurable directional comparison. Give a one-sentence test with needed observations. {instructions}
 Keep fields under 30 words. No fabricated results.""",fields) or {}
     s["review"]=draft.get("review") or "\n\n".join(f"[{i}] "+p["abstract"][:270] for i,p in enumerate(s["papers"],1)) or "No sources retrieved."
+    if frame is not None:
+        # Do not let generated prose invent fit statistics, units or uncertainty.
+        s["review"]=f"The uploaded material contains {len(frame)} extracted rows. The numerical test uses only complete values in the selected columns. Source passages are listed separately; claims of novelty require the evidence check below."
     s["answer"]=numeric_answer(frame,q) or draft.get("answer") or s["review"][:650]
     s["test"]=draft.get("test","")
     if not plan(s,draft):

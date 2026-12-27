@@ -1,6 +1,7 @@
 """Read uploads locally and retrieve question-relevant passages."""
 import io
 import json
+import re
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -10,6 +11,38 @@ import pymupdf
 from model import vectors
 
 TYPES = ["pdf","txt","md","csv","tsv","json","docx","xlsx","py","log","png","jpg","jpeg"]
+
+
+def numeric_table(rows, page_number, table_number):
+    """Expand multiline PDF cells without guessing OCR substitutions."""
+    if len(rows)<2:
+        return None
+    headers=[" ".join((v or "").split()) for v in rows[0]]
+    if not all(headers) or len(set(headers))!=len(headers):
+        return None
+    expanded=[]
+    for row in rows[1:]:
+        cells=[str(v or "").strip().splitlines() for v in row]
+        n=max(map(len,cells))
+        if n>1:
+            # Unequal column lengths could shift observations. Reject that column.
+            expanded.extend([[c[i] if len(c)==n else "" for c in cells] for i in range(n)])
+        else:
+            expanded.append([c[0] if c else "" for c in cells])
+    frame=pd.DataFrame(expanded,columns=headers)
+    numeric=[]
+    for col in frame:
+        cleaned=frame[col].str.replace(r"(?<=\d)\s+(?=[\d.])|(?<=\.)\s+(?=\d)","",regex=True)
+        valid=cleaned.str.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)")
+        vals=pd.to_numeric(cleaned.where(valid),errors="coerce")
+        if vals.count()>=10 and vals.count()/len(vals)>=.8:
+            frame[col]=vals
+            numeric.append(col)
+    if len(numeric)<2:
+        return None
+    frame.attrs.update(pdf_page=page_number,pdf_table=table_number,
+                       extraction="Merged PDF lines expanded; ambiguous numeric cells remain missing.")
+    return frame
 
 
 def read_file(name, data):
@@ -23,16 +56,10 @@ def read_file(name, data):
             # Accept only tabular data with enough independent numeric columns.
             for page in list(range(min(len(doc),12))):
                 try:
-                    for grid in doc[page].find_tables().tables:
+                    for table_number,grid in enumerate(doc[page].find_tables().tables,1):
                         rows=grid.extract()
-                        if len(rows)<11 or not all(rows[0]) or len(set(rows[0]))!=len(rows[0]):
-                            continue
-                        candidate=pd.DataFrame(rows[1:],columns=rows[0])
-                        for col in candidate:
-                            vals=pd.to_numeric(candidate[col],errors="coerce")
-                            if vals.count()>=10:
-                                candidate[col]=vals
-                        if candidate.select_dtypes(include="number").shape[1]>=2:
+                        candidate=numeric_table(rows,page+1,table_number)
+                        if candidate is not None:
                             frame=candidate
                             pages.insert(0,(f"p. {page+1} table",candidate.head().to_string()))
                             break

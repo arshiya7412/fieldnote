@@ -13,6 +13,11 @@ def state():
     return dict(question="",topic="test",name="test.csv",logs=[],scores={},papers=[],model="test")
 
 def run():
+    from inputs import numeric_table
+    merged=numeric_table([["Temperature", "Viscosity"],
+        ["\n".join(str(i) for i in range(13)), "\n".join("547,1" if i==5 else str(i+.5) for i in range(13))]],5,1)
+    assert len(merged)==13 and pd.isna(merged.loc[5,"Viscosity"])
+    assert merged.attrs["pdf_page"]==5
     fake=Mock(ok=True)
     fake.json.return_value={"candidates":[{"content":{"parts":[{"text":'{"answer":"checked"}'}]}}]}
     with patch("model.use_groq",return_value=False),patch("model.gemini_key",return_value="test-secret"),patch("model.requests.post",return_value=fake) as post:

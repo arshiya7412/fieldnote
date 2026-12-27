@@ -158,6 +158,16 @@ def report(s):
         body.extend([grid([["Condition",s["metric"]]]+[[label,f"{v:.5g}"] for label,v in zip(s["labels"],[a,b])],[.52,.48]),Spacer(1,10)])
         body.append(KeepTogether([Image(BytesIO(s["graph"]),W-30,(W-30)*3.2/7),
                    para("Figure 1.  "+kind+" · "+s["metric"],10.5,15,"Helvetica",MUTED)]))
+    for title,text in s.get("additional_sections",{}).items():
+        sections[title]=text
+        body.extend([heading(title),*prose(text)])
+    if s.get("validation_graph"):
+        body.append(KeepTogether([Image(BytesIO(s["validation_graph"]),W-30,(W-30)*.52),
+                    para("Figure 2.  Published values and predictions for observations excluded from fitting.",10.5,15,"Helvetica",MUTED)]))
+    if s.get("observation_rows"):
+        body.extend(chapter("Data audit","Extracted observations"))
+        body.extend([grid(s["observation_rows"],[1/len(s["observation_rows"][0])]*len(s["observation_rows"][0])),Spacer(1,12)])
+        body.extend(prose(s.get("extraction_note","")))
     body.extend([heading("Conclusion" if measured else "What remains untested"),*prose(conclusion)])
     if s.get("history"):
         sections["Follow-up questions"]="\n\n".join(q+"\n"+a for q,a in s["history"][-5:])

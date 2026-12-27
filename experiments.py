@@ -99,6 +99,9 @@ slope = np.dot(x-x.mean(),y-y.mean()) / np.sum((x-x.mean())**2)
 pred = y.mean()+slope*(test[:,0]-x.mean())
 values = [mae(test[:,1]-y.mean()),mae(test[:,1]-pred)]
 """
+    if frame.attrs.get("pdf_page"):
+        s["method"]+=f" Data extracted from PDF page {frame.attrs['pdf_page']}, table {frame.attrs['pdf_table']}. Excluded {len(frame)-len(rows)} rows with missing or ambiguous selected values."
+        s["limit"]+=" Published table rows may be evaluated or aggregated values. This is reanalysis of the table, not a new measurement campaign. A single small holdout split is unstable."
     return True
 
 
